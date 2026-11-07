@@ -222,6 +222,13 @@ def test_no_runs_at_all_is_absent_not_a_clean_sweep():
     assert r["band"] == "n/a" and r["value"] == "n/a"
 
 
+# The Maven row, for the readers that take one. Both indicators used to assume Maven's paths;
+# they take the build system now, because Gradle writes its test results somewhere else and a
+# reader that guessed would report every Gradle suite as never having run.
+MAVEN: java_trace.JavaBuild = {"system": "maven", "command": "mvn",
+                               "how": java_trace._SYSTEMS["maven"]}
+
+
 # --- what Surefire recorded, read from its reports ----------------------------
 #
 # The console used to be the source. Both Maven commands pass `-q`, `-q` suppresses the
@@ -240,7 +247,7 @@ def _report(root, name: str, **counts: int) -> None:
 
 def test_the_counts_come_from_the_reports_not_from_the_console(tmp_path):
     _report(tmp_path, "band.BandTest", tests=7, failures=2, errors=1, skipped=0)
-    evidence = java_trace._surefire_evidence(tmp_path)
+    evidence = java_trace._test_evidence(tmp_path, MAVEN)
     assert java_trace._ran_tests(evidence)
     assert java_trace._surefire_summary(evidence) == "Tests run: 7, Failures: 2, Errors: 1, Skipped: 0"
 
@@ -248,19 +255,19 @@ def test_the_counts_come_from_the_reports_not_from_the_console(tmp_path):
 def test_every_module_in_a_multi_module_build_is_counted(tmp_path):
     _report(tmp_path / "core", "a.ATest", tests=3, failures=0, errors=0, skipped=1)
     _report(tmp_path / "web", "b.BTest", tests=4, failures=1, errors=0, skipped=0)
-    evidence = java_trace._surefire_evidence(tmp_path)
+    evidence = java_trace._test_evidence(tmp_path, MAVEN)
     assert evidence == "Tests run: 7, Failures: 1, Errors: 0, Skipped: 1"
 
 
 def test_a_build_that_wrote_no_report_did_not_run_its_suite(tmp_path):
-    assert not java_trace._ran_tests(java_trace._surefire_evidence(tmp_path))
+    assert not java_trace._ran_tests(java_trace._test_evidence(tmp_path, MAVEN))
 
 
 def test_a_report_of_zero_tests_did_not_run_its_suite_either(tmp_path):
     # A module Surefire visited and found nothing in. Zero clean runs out of zero is not a
     # determinism result, so it has to read as absence and not as a passing empty suite.
     _report(tmp_path, "band.BandTest", tests=0, failures=0, errors=0, skipped=0)
-    assert not java_trace._ran_tests(java_trace._surefire_evidence(tmp_path))
+    assert not java_trace._ran_tests(java_trace._test_evidence(tmp_path, MAVEN))
 
 
 def test_an_unreadable_report_says_so_rather_than_counting_zero(tmp_path):
@@ -269,7 +276,7 @@ def test_an_unreadable_report_says_so_rather_than_counting_zero(tmp_path):
     folder = tmp_path / "target" / "surefire-reports"
     folder.mkdir(parents=True)
     (folder / "TEST-band.BandTest.xml").write_text("<testsuite tests=")
-    evidence = java_trace._surefire_evidence(tmp_path)
+    evidence = java_trace._test_evidence(tmp_path, MAVEN)
     assert not java_trace._ran_tests(evidence)
     assert "unreadable" in evidence
 
@@ -278,9 +285,9 @@ def test_the_previous_seeds_reports_are_deleted_before_the_next_run(tmp_path):
     # Maven leaves them on disk. A seed that fails to compile would otherwise inherit the
     # counts of the seed before it and be scored as a suite that ran and passed.
     _report(tmp_path, "band.BandTest", tests=7, failures=0, errors=0, skipped=0)
-    java_trace._clear_reports(tmp_path)
-    assert java_trace._reports(tmp_path) == []
-    assert not java_trace._ran_tests(java_trace._surefire_evidence(tmp_path))
+    java_trace._clear_reports(tmp_path, MAVEN)
+    assert java_trace._reports(tmp_path, MAVEN) == []
+    assert not java_trace._ran_tests(java_trace._test_evidence(tmp_path, MAVEN))
 
 
 
@@ -373,3 +380,42 @@ def test_production_classes_are_found_for_both_builds_and_tests_left_out(tmp_pat
     found = {str(p.relative_to(tmp_path)) for p in java_trace._production_classes(tmp_path)}
     assert found == {"core/target/classes", "lib/build/classes/java/main",
                      "lib/build/classes/kotlin/main"}
+
+
+def test_a_suite_that_ran_no_tests_is_not_nought_per_cent_coverage(tmp_path, monkeypatch):
+    # Found on 2026-11-07 against elunez/eladmin. The agent recorded 3493 branches off the
+    # compiled classes and nothing covered, and the verdict published 0.0 per cent with
+    # "suite passed". L1.20 said in the same row that the suite had run no tests at all. A
+    # zero reads as a project whose tests reach nothing; the truth was that no test ran,
+    # which is a fact about the build and not about their tests.
+    (tmp_path / "pom.xml").write_text("<project/>\n")
+    (tmp_path / "mvnw").write_text("#!/bin/sh\n")
+    classes = tmp_path / "target" / "classes"
+    classes.mkdir(parents=True)
+    data = tmp_path / "jacoco.exec"
+
+    # Execution data and compiled classes both present, and no test result anywhere.
+    assert java_trace._reports(tmp_path, MAVEN) == []
+    data.write_bytes(b"recorded")
+    assert java_trace._exec_files(MAVEN, tmp_path, data) == [data]
+    assert java_trace._production_classes(tmp_path) == [classes]
+    assert not java_trace._ran_tests(java_trace._test_evidence(tmp_path, MAVEN))
+
+
+def test_each_build_system_is_asked_for_its_own_test_results(tmp_path):
+    # Maven writes surefire-reports and Gradle writes build/test-results. A reader that
+    # assumed Maven's path would report every Gradle suite as never having run, and every
+    # Gradle coverage reading would then be refused.
+    maven = java_trace._SYSTEMS["maven"]["test_reports"]
+    gradle = java_trace._SYSTEMS["gradle"]["test_reports"]
+    assert "surefire-reports" in maven and "test-results" in gradle
+    assert maven != gradle
+
+    gradle_build: java_trace.JavaBuild = {"system": "gradle", "command": "gradlew",
+                                          "how": java_trace._SYSTEMS["gradle"]}
+    written = tmp_path / "core" / "build" / "test-results" / "test"
+    written.mkdir(parents=True)
+    (written / "TEST-band.BandTest.xml").write_text(
+        '<testsuite tests="1" failures="0" errors="0" skipped="0"/>')
+    assert len(java_trace._reports(tmp_path, gradle_build)) == 1
+    assert java_trace._reports(tmp_path, MAVEN) == []

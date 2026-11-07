@@ -2,7 +2,11 @@
 pytest_trace, go_trace, and rust_trace.
 
 - **L1.19 decision-space coverage**: branch coverage from `dotnet test --collect:"XPlat Code
-  Coverage"`, which drives the coverlet.collector data collector to emit a Cobertura report
+  Coverage"`, which drives the coverlet.collector data collector to emit a Cobertura report.
+  The collector is supplied by this harness through `--test-adapter-path` and is NOT required
+  of the test project: nine of the twelve C# repositories measured by 2026-11-05 reported no
+  coverage because their test projects do not reference coverlet.collector, which measured
+  which teams configure coverage rather than which decisions their tests reach
   (`coverage.cobertura.xml`). The report's root `branches-covered` / `branches-valid` counts
   give branch coverage as `covered / valid * 100`; `branches-valid == 0` means nothing had a
   branch to cover (usually the code under test sits in the test assembly, which coverlet
@@ -27,7 +31,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
-from l1_analyzer import toolchain
+from l1_analyzer import supplied, toolchain
 from l1_analyzer.boundary import boundary
 from l1_analyzer.pytest_trace import (
     L1Result,
@@ -45,6 +49,43 @@ _BRANCHES_COVERED = re.compile(r"<coverage[^>]*\bbranches-covered=\"(\d+)\"")
 _RAN = ("Passed!", "Failed!", "Passed: ", "Failed: ", "Total tests:", "Passed :", "Failed :")
 
 
+# coverlet's data collector, supplied through --test-adapter-path so no test project has to
+# reference it. The test platform looks for a collector with the friendly name "XPlat Code
+# Coverage" and, finding none, prints "Unable to find a datacollector" and reports the suite as
+# passed with no coverage at all: a green run and a silent absence, which is the worst shape a
+# missing measurement can take.
+#
+# netstandard2.0 of the four framework folders in the package, because the test platform loads
+# an adapter built for it under any host. Verified on 2026-11-07 against a net10.0 test host:
+# the netstandard2.0 collector produced the same 2-of-4 branch report as the net10.0 one, so
+# nothing here has to guess which framework the project targets.
+#
+# The digest is NuGet's own published packageHash for this version, read from its catalog entry
+# on 2026-11-07. See l1_analyzer.supplied for why it is pinned here rather than fetched.
+_COVERLET_VERSION = "10.1.0"
+_COVERLET_URL = ("https://api.nuget.org/v3-flatcontainer/coverlet.collector/"
+                 f"{_COVERLET_VERSION}/coverlet.collector.{_COVERLET_VERSION}.nupkg")
+_COVERLET_SHA512 = ("g0tkrYVP/lfqJv2MHjtVLf8L4apGMzg9+nFHLuJ9JUawYoFczp3my+FaWiCnM3cZ"
+                    "lNfU6OgschD2O386T1xVmw==")
+_COVERLET_ADAPTER = "build/netstandard2.0"
+
+
+def _collector() -> Path | str:
+    """The directory holding coverlet's data collector, fetched and unpacked once onto this
+    machine, or the reason there is none.
+
+    The caller must handle the reason rather than pass it off as the project's: a collector
+    this harness could not put on the machine is no coverage for any C# repository in the
+    sample, and a message naming coverlet.collector would send a reader to add a package
+    reference that was never the problem."""
+    home = supplied.cache_dir("coverlet.collector", _COVERLET_VERSION)
+    archive = supplied.fetched(_COVERLET_URL, home / "coverlet.collector.nupkg",
+                               _COVERLET_SHA512, "sha512-base64")
+    if isinstance(archive, str):
+        return archive
+    return supplied.unpacked(archive, home / "unpacked", _COVERLET_ADAPTER)
+
+
 def _branch_totals(xml_text: str) -> tuple[int, int] | None:
     """(covered, valid) branches from a Cobertura report, or None when it carries no counts.
 
@@ -55,9 +96,9 @@ def _branch_totals(xml_text: str) -> tuple[int, int] | None:
     does not know, which is a different fact from a project with no branches to cover, and
     reading it as zero would publish Slop for a repository whose coverage was never measured.
 
-    Lifted out of the function that runs `dotnet test` so a test can call it. It was proved
-    by a stand-in until the 2026-08-17 sweep removed those, and by nothing after: 58% of this
-    harness went unreached, the lowest of the nine, and every line that decides what a report
+    Lifted out of the function that runs `dotnet test` so a test can call it. Inside that
+    function it is reachable only through a stand-in: 58% of this harness goes unreached,
+    the lowest of the nine, and every line that decides what a report
     says was in the unreached part. Java and Ruby lift theirs out for the same reason."""
     valid = _BRANCHES_VALID.search(xml_text)
     covered = _BRANCHES_COVERED.search(xml_text)
@@ -99,12 +140,14 @@ def _coverage_verdict(branches: tuple[int, int] | None, returncode: int, sdk: st
     return coverage_verdict(
         covered=covered, total=total, returncode=returncode,
         timeout_seconds=timeout_seconds,
-        no_report="C# branch coverage needs coverlet.collector in the test project "
-                  "(coverage.cobertura.xml not produced)",
+        no_report=f"no Cobertura report was written under the coverlet "
+                  f"{_COVERLET_VERSION} collector this harness supplied, so the suite did "
+                  "not build or ran no tests",
         nothing_to_cover="no branches instrumented; the code under test may be in the test "
                          "assembly (coverlet excludes it) - put it in a separate project the "
                          "tests reference",
-        how='from `dotnet test --collect "XPlat Code Coverage"`', toolchain=sdk)
+        how=('from `dotnet test --collect "XPlat Code Coverage"`, coverlet '
+             f'{_COVERLET_VERSION} supplied by this harness'), toolchain=sdk)
 
 
 def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override: str | None) -> L1Result:
@@ -114,10 +157,15 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
     dotnet = _dotnet()
     if dotnet is None:
         return _na("needs the dotnet SDK in PATH")
+    adapter = _collector()
+    if isinstance(adapter, str):
+        return _na(adapter)
     sdk = _sdk(dotnet, repo, timeout_seconds)
     with tempfile.TemporaryDirectory(prefix="l1-cscov-") as directory:
         run = _run_untrusted(
-            [dotnet, "test", "--collect:XPlat Code Coverage", "--results-directory", directory],
+            [dotnet, "test", "--collect:XPlat Code Coverage",
+             "--test-adapter-path", str(adapter),
+             "--results-directory", directory],
             cwd=repo, env={}, timeout_seconds=timeout_seconds,
         )
         reports = sorted(Path(directory).rglob("coverage.cobertura.xml"))

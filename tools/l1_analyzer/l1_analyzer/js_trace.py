@@ -156,8 +156,8 @@ def _installed_major(repo: Path, package: str) -> tuple[int | None, str]:
 
     Directory-insensitive: it reads the target's own installed copy, not any global one.
 
-    The reason travels with the absence because the caller's guard used to read
-    `if major is not None and major < 30`, so a version nobody could read PROCEEDED to the
+    The reason travels with the absence, because a caller guarding on
+    `if major is not None and major < 30` lets a version nobody could read PROCEED to the
     measurement. Unknown has to be its own answer, or an assumption is measured as a fact."""
     text = _read_installed(repo / "node_modules" / package / "package.json")
     if text is None:
@@ -196,12 +196,6 @@ def _read_installed(path: Path) -> str | None:
 # L1.19 decision-space coverage (branch coverage via c8 / V8)
 # ---------------------------------------------------------------------------
 
-def _c8_available(repo: Path, timeout_seconds: float) -> bool:
-    probe = _run_untrusted(_wrap(repo, ["npx", "--no-install", "c8", "--version"]), cwd=repo, env={},
-                           timeout_seconds=min(timeout_seconds, 60))
-    return probe.returncode == 0
-
-
 def _coverage_verdict(branches: Branches | None, returncode: int, runtime: str,
                       timeout_seconds: float, how: str) -> L1Result:
     """L1.19 from a finished run and c8's branch totals. No I/O, so it can be asserted.
@@ -213,9 +207,9 @@ def _coverage_verdict(branches: Branches | None, returncode: int, runtime: str,
 
     The timeout is decided first, before any total is touched: a killed run wrote no summary,
     so the caller has nothing to hand over. That absence is None, matching the Java and C#
-    verdicts, which is what it was in every language here but this one. It was an empty
-    mapping, which the declaration said carried three numbers, so the one call that meant
-    "nothing was read" was written as a report that had lost its fields.
+    verdicts, which is what it is in every language here. An empty mapping under a
+    declaration promising three numbers writes the one call that means "nothing was read"
+    as a report that has lost its fields.
 
     `branches` is read by subscript. c8 writes `total`, `covered`, `skipped` and `pct` into
     every json-summary report it produces, and a summary missing them is a schema change rather
@@ -282,6 +276,92 @@ def _toolchain(repo: Path) -> Refused | Resolved:
     return {"ok": True, "manifest": pkg}
 
 
+# The coverage tool each route needs, supplied by this harness rather than required of the
+# project. Until 2026-11-07 every route ran `npx --no-install`, and a project without the tool
+# was refused with "needs c8 for coverage (npm i -D c8)", which is advice to the project's
+# maintainers and not a measurement. The registered definition asks for branch-level tracing
+# and says nothing about who installs it.
+#
+# c8 is version-pinned, because it wraps any command and an instrument whose version moves
+# between repositories is not one instrument.
+_C8_VERSION = "12.0.0"
+
+# vitest's provider CANNOT be pinned, and that is a fact about vitest rather than a choice
+# here. @vitest/coverage-v8 declares its peer dependency as one exact vitest version, so a
+# pinned provider would refuse to load on every project not on that release. The provider
+# therefore tracks whatever vitest the project installed, and the details line names the
+# version that produced each number.
+_VITEST_PROVIDER = "@vitest/coverage-v8"
+
+# jest needs nothing supplied: it carries istanbul coverage in the box.
+_SUPPLIED: dict[str, str | None] = {"vitest": _VITEST_PROVIDER, "jest": None}
+
+
+def version_in(text: str) -> tuple[str, str]:
+    """The version an installed package.json declares, and why it is unknown.
+
+    Pure, and the read is its caller's, which is how the rest of this module is built: a
+    decider that touches nothing can be exercised on text alone, and the declared reader
+    beside it can be exercised on a file.
+
+    The reason travels with the absence, the way it does in `major_in`. Returning an empty
+    string alone would report success for a manifest nobody could read, and the caller would
+    then install nothing and the run would fail several minutes later with a sentence about
+    coverage rather than about the manifest."""
+    try:
+        version = json.loads(text)["version"]
+    except json.JSONDecodeError:
+        return "", "its installed package.json is not valid JSON"
+    except (KeyError, TypeError):
+        return "", "its installed package.json declares no version"
+    if not isinstance(version, str):
+        return "", f"its installed version {version!r} is not written as text"
+    return version, ""
+
+
+def _supply(repo: Path, runner: str | None,
+            timeout_seconds: float) -> tuple[str | None, str]:
+    """What this harness put into the project's node_modules for this route, and why it put
+    nothing. Both empty when the route needs nothing.
+
+    `npm install --no-save` leaves package.json and the lockfile untouched, so the project's
+    own declared dependencies are not edited; only the node_modules this harness already
+    populated gains a package.
+
+    A failed install is not raised here. The route runs anyway and the absence shows up as a
+    run that produced no coverage data, which is the reason a reader can act on; an install
+    error on a project whose suite was never going to run is noise."""
+    # The bare name and the version spec are kept apart on purpose. A scoped package starts
+    # with @, so splitting its spec on @ to recover the name yields an empty string, and the
+    # check for "is it already installed" would then look up the wrong package and install
+    # over a provider that was already there.
+    # ruff asks for `_SUPPLIED.get(runner, "c8")` here and the type checker refuses it: the
+    # runner is `str | None` and the table's keys are `str`, which the membership test narrows
+    # and `get` does not. An implicit default is also the input side of a silent failure, and
+    # this one would read a missing key and a key mapped to None as the same answer.
+    package = _SUPPLIED[runner] if runner in _SUPPLIED else "c8"  # noqa: SIM401
+    if package is None:
+        return None, ""
+    if _read_installed(repo / "node_modules" / package / "package.json") is not None:
+        return None, ""
+    if package == _VITEST_PROVIDER:
+        declared = _read_installed(repo / "node_modules" / "vitest" / "package.json")
+        if declared is None:
+            # The route was chosen by reading the project's own manifest, and vitest is not
+            # installed. The run is about to fail for that, which is the reason to report.
+            return None, "vitest is not installed, so its provider's version is unknown"
+        version, unknown = version_in(declared)
+        if unknown:
+            return None, f"vitest's version could not be read: {unknown}"
+        spec = f"{package}@{version}"
+    else:
+        spec = f"{package}@{_C8_VERSION}"
+    _run_untrusted(_wrap(repo, ["npm", "install", "--no-save", "--no-audit", "--no-fund",
+                                spec]),
+                   cwd=repo, env={}, timeout_seconds=timeout_seconds)
+    return spec, ""
+
+
 # How each runner is asked for coverage, and what to call the thing that produced the numbers.
 #
 # C8 CANNOT SEE A VITEST SUITE, which is why this table exists. c8 wraps a command and reads
@@ -329,12 +409,20 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
     # this harness knows, is wrapped in c8. The second is the answer for the rest of the world
     # rather than the default for a key nobody wrote a rule for.
     runner = _detect_runner(pkg)
-    if runner in _COVERAGE_ROUTES:
+    if runner in _COVERAGE_ROUTES:  # noqa: SIM401 - two named cases, see the comment above
         build, how = _COVERAGE_ROUTES[runner]
     else:
         build, how = _C8_ROUTE
-        if not _c8_available(repo, timeout_seconds):
-            return _na("needs c8 for coverage (npm i -D c8)")
+    # The tool this route needs goes in before the route runs, rather than the project being
+    # refused for not having it. "needs c8 for coverage (npm i -D c8)" was advice to the
+    # project's maintainers printed in place of a measurement.
+    put_in, unsupplied = _supply(repo, runner, timeout_seconds)
+    if put_in is not None:
+        how = f"{how}, {put_in} supplied by this harness"
+    elif unsupplied:
+        # Said here rather than swallowed. Without it the run fails minutes later with a
+        # sentence about coverage, and the manifest that caused it is never named.
+        how = f"{how}, no coverage tool supplied: {unsupplied}"
 
     with tempfile.TemporaryDirectory(prefix="l1-jscov-") as directory:
         reports = Path(directory) / "reports"

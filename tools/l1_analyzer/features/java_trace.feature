@@ -63,7 +63,8 @@ Feature: java_trace — running a Java project's own test suite to measure branc
     When decision_space_coverage runs the project's tests with coverage reporting and reads the report the build writes
     Then it returns the covered share of branches as a percentage, banded Healthy above 90, Not Healthy from 60 to 90, and Slop below 60
     And the detail line says these are real branch counts, whether the suite passed, and which Java runtime ran it
-    But an unsupported or unbuildable project, a missing build tool, a timed-out suite, a coverage plugin that was never wired into the build, an unreadable report or a project with no branches at all returns not-applicable with the reason, never a zero that would read as real but terrible coverage; and the runtime override is accepted only to keep the harness signature uniform, because the project's own build picks the runtime
+    But a suite that ran no tests at all returns not-applicable naming where the test results were looked for, never a share, because the agent still records every branch in the compiled classes and nothing covered: a zero reads as a project whose tests reach nothing and the truth is that no test ran, which is a fact about the build
+    And an unsupported or unbuildable project, a missing build tool, a timed-out suite, a run whose agent recorded none of the project's classes, an unreadable report or a project with no branches at all returns not-applicable with the reason, never a zero that would read as real but terrible coverage; and the runtime override is accepted only to keep the harness signature uniform, because the project's own build picks the runtime
 
   Scenario: _ran_tests tells a real determinism data point from a suite that never executed
     Given what the test runner recorded about one build run
@@ -77,20 +78,21 @@ Feature: java_trace — running a Java project's own test suite to measure branc
     Then it returns the last one, which carries that run's own counts of tests, failures and errors
     But a record with no summary line yields a plain note saying so, which keeps a failing run from reaching a reader with no reason attached
 
-  Scenario: _reports finds every result file the test runner wrote
-    Given a repository the build has just run tests in
-    When _reports looks under each module's build directory for the test runner's result files
+  Scenario: _reports finds every result file the test runner wrote, where that build writes them
+    Given a repository the build has just run tests in, and the build system it uses
+    When _reports looks where that system writes one result file per test class
     Then it returns all of them, in a settled order, so a build of many modules is counted across all of them and not only its root
+    But the path comes from the build system's own row rather than being assumed, because one system writes them beside its compiled output and the other somewhere else entirely, and a reader that guessed would report every suite on the other system as never having run
 
   Scenario: _clear_reports throws away the results of the run before this one
-    Given a repository carrying the result files of an earlier run
+    Given a repository carrying the result files of an earlier run, and the build system that wrote them
     When _clear_reports deletes them
     Then the next run starts with nothing on disk to inherit
     But without this a run that fails to compile would be read through the results of the run before it, and scored as a suite that ran and passed
 
-  Scenario: _surefire_evidence reads what the test runner recorded, because the quiet build log does not say
-    Given a repository the build has just run tests in
-    When _surefire_evidence totals the tests, failures, errors and skips across every result file
+  Scenario: _test_evidence reads what the test runner recorded, because the quiet build log does not say
+    Given a repository the build has just run tests in, and the build system it uses
+    When _test_evidence totals the tests, failures, errors and skips across every result file
     Then it returns them as the same counts line the build log would have carried, which is what tells a run that happened from a run that did not
     And the build is run quietly to keep an untrusted project's chatter out of the result, which deletes that line from the log, so the log cannot be the source and the result files are
     But a repository with no result files, or result files totalling no tests at all, reports that the suite did not run, and a result file that cannot be read reports that instead, because a measurement we could not take is not a project with no tests

@@ -294,6 +294,15 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
                    capture_output=True)
     (lib / "Class1.cs").unlink(missing_ok=True)
     (tests / "UnitTest1.cs").unlink(missing_ok=True)
+    # The coverlet reference comes out, and that is the point of this fixture now. The xunit
+    # template adds coverlet.collector, so until 2026-11-07 this test passed on a project that
+    # shipped the collector while nine of the twelve real C# repositories do not, and the case
+    # that fails in the field was never exercised here. Stripped, the test proves the harness
+    # supplies the collector itself.
+    project = tests / "tests.csproj"
+    project.write_text("\n".join(
+        line for line in project.read_text().splitlines()
+        if "coverlet.collector" not in line))
     _write(root, {
         "lib/Classify.cs": '''
             namespace Lib;
@@ -339,16 +348,43 @@ def csharp_project(tmp_path_factory) -> pathlib.Path:
 
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="dotnet is not on PATH")
 def test_csharp_coverage_is_read_from_a_real_cobertura_report(csharp_project):
-    """The whole path: build, run the suite, drive the data collector, find the report it
-    wrote and read its branch counts. Every one of those steps was proved only through a
-    fake before this."""
+    """The whole path: build, run the suite, drive the data collector this harness supplied,
+    find the report it wrote and read its branch counts. Every one of those steps was proved
+    only through a fake before this.
+
+    The fixture's test project references no coverlet, which is the shape nine of the twelve
+    real C# repositories have. Without the collector supplied from outside, the test platform
+    prints "Unable to find a datacollector" and reports the suite as passed with no coverage
+    at all: a green run and a silent absence."""
     from l1_analyzer import csharp_trace
 
+    assert "coverlet.collector" not in (csharp_project / "tests" / "tests.csproj").read_text()
     result = csharp_trace.decision_space_coverage(csharp_project, 900.0, None)
     assert result["band"] != "n/a", result["details"]
     assert result["value"] == 50.0, result["details"]
     assert "2/4 decision branches" in result["details"]
     assert "dotnet" in result["details"], "the reading does not name the runtime that took it"
+    assert csharp_trace._COVERLET_VERSION in result["details"], \
+        "the reading does not name the collector version that took it"
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="the dotnet SDK is not on PATH")
+def test_a_project_that_ships_its_own_coverlet_is_still_measured(csharp_project, tmp_path):
+    """Two collectors of the same friendly name, and the supplied one wins.
+
+    Worth holding, because the Java path had to pass -Djacoco.skip=true for exactly this: a
+    project shipping its own agent put a second one in a JVM that already had ours and killed
+    the test process. C# needs no such flag, and this is what says so."""
+    from l1_analyzer import csharp_trace
+
+    shutil.copytree(csharp_project, tmp_path / "copy")
+    project = tmp_path / "copy" / "tests" / "tests.csproj"
+    project.write_text(project.read_text().replace(
+        "</ItemGroup>",
+        '  <PackageReference Include="coverlet.collector" Version="6.0.4" />\n</ItemGroup>',
+        1))
+    result = csharp_trace.decision_space_coverage(tmp_path / "copy", 900.0, None)
+    assert result["value"] == 50.0, result["details"]
 
 
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="dotnet is not on PATH")
@@ -376,25 +412,33 @@ def test_csharp_refuses_a_directory_with_no_project(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# JavaScript: c8 over `node --test`, and the refusal when no runner shuffles
+# JavaScript: c8 over `node --test`, vitest's own provider, and the refusal when no runner
+# shuffles
 #
-# This fixture installs one package, so it reaches the network on a cold cache, like the
-# C# one above. The harness will not install anything itself and says so when node_modules
-# is missing, which is the right refusal and is held below.
+# These fixtures declare no coverage tool, which is the shape the harness now has to measure.
+# The c8 one used to declare c8 itself, so until 2026-11-07 it proved only that the harness
+# can read a summary a project already knew how to produce.
+#
+# The harness supplies the coverage tool and nothing else. It still will not install the
+# project's OWN dependencies, and says so when node_modules is missing, which is the right
+# refusal and is held below.
 # --------------------------------------------------------------------------
 
 @boundary
 @pytest.fixture(scope="module")
 def js_project(tmp_path_factory) -> pathlib.Path:
-    """Three branches, a test that reaches one, and c8 to measure it."""
+    """Three branches, a test that reaches one, and no coverage tool of its own.
+
+    node_modules is created by the install below even though nothing is declared, because the
+    harness refuses a project whose dependencies were never installed and that refusal is a
+    different fact from a project with no coverage tool."""
     root = _write(tmp_path_factory.mktemp("js"), {
         "package.json": '''
             {
               "name": "fixture",
               "version": "1.0.0",
               "type": "module",
-              "scripts": { "test": "node --test" },
-              "devDependencies": { "c8": "^10.1.3" }
+              "scripts": { "test": "node --test" }
             }
         ''',
         "band.js": '''
@@ -413,20 +457,72 @@ def js_project(tmp_path_factory) -> pathlib.Path:
     })
     subprocess.run(["npm", "install", "--silent", "--no-audit", "--no-fund"],
                    cwd=root, check=True, capture_output=True)
+    # npm creates no node_modules for a project that declares nothing, and every real
+    # repository that has dependencies has one. The harness's refusal when it is missing is a
+    # separate fact, held by its own test above.
+    (root / "node_modules").mkdir(exist_ok=True)
     return root
 
 
 @pytest.mark.skipif(shutil.which("npm") is None or shutil.which("node") is None,
                     reason="node or npm is not on PATH")
 def test_javascript_coverage_is_read_from_a_real_c8_summary(js_project):
-    """Run the suite under c8, find the summary it wrote, read its branch percentage. Proved
-    only through a fake before this."""
+    """Supply c8, run the suite under it, find the summary it wrote, read its branch
+    percentage. The project declares no coverage tool, and was refused for that until
+    2026-11-07 with "needs c8 for coverage (npm i -D c8)", which is advice to its maintainers
+    printed in place of a measurement."""
     from l1_analyzer import js_trace
 
+    assert "c8" not in (js_project / "package.json").read_text()
     result = js_trace.decision_space_coverage(js_project, 900.0, runtime_override=None)
     assert result["band"] != "n/a", result["details"]
     assert result["value"] == 50.0, result["details"]
-    assert "c8" in result["details"] and "v" in result["details"]
+    assert f"c8@{js_trace._C8_VERSION} supplied by this harness" in result["details"]
+
+
+@pytest.mark.skipif(shutil.which("npm") is None or shutil.which("node") is None,
+                    reason="node or npm is not on PATH")
+def test_a_vitest_project_gets_a_provider_matching_its_own_vitest(tmp_path):
+    """vitest's provider is the one supplied tool that cannot be version-pinned.
+
+    @vitest/coverage-v8 declares one exact vitest version as its peer dependency, so a pinned
+    provider would refuse to load on every project not on that release. The version installed
+    has to be read off the vitest the project itself installed, and the result names it."""
+    from l1_analyzer import js_trace
+
+    root = _write(tmp_path, {
+        "package.json": '''
+            {
+              "name": "vfixture",
+              "version": "1.0.0",
+              "type": "module",
+              "scripts": { "test": "vitest run" },
+              "devDependencies": { "vitest": "^3.0.0" }
+            }
+        ''',
+        "band.js": '''
+            export function band(n) {
+              if (n < 0) return "neg";
+              if (n === 0) return "zero";
+              return "pos";
+            }
+        ''',
+        "band.test.js": '''
+            import { expect, test } from "vitest";
+            import { band } from "./band.js";
+            test("positive", () => { expect(band(3)).toBe("pos"); });
+        ''',
+    })
+    subprocess.run(["npm", "install", "--silent", "--no-audit", "--no-fund"],
+                   cwd=root, check=True, capture_output=True)
+    assert not (root / "node_modules" / "@vitest" / "coverage-v8").exists()
+
+    result = js_trace.decision_space_coverage(root, 900.0, runtime_override=None)
+    assert result["band"] != "n/a", result["details"]
+    manifest = root / "node_modules" / "vitest" / "package.json"
+    installed, unknown = js_trace.version_in(manifest.read_text())
+    assert not unknown, unknown
+    assert f"@vitest/coverage-v8@{installed} supplied by this harness" in result["details"]
 
 
 @pytest.mark.skipif(shutil.which("npm") is None or shutil.which("node") is None,

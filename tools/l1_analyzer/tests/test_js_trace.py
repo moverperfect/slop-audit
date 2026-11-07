@@ -323,3 +323,72 @@ def test_no_runs_at_all_is_absent_not_a_clean_sweep():
     # nothing issues itself a clean bill. It is the absence of a measurement.
     r = js_trace._determinism_verdict([], "vitest", "node", 300.0)
     assert r["band"] == "n/a" and r["value"] == "n/a"
+
+
+# --- the coverage tool is supplied by the harness, not required of the project -------------
+
+def test_jest_needs_nothing_supplied(tmp_path):
+    # jest carries istanbul coverage in the box, so nothing is installed for it and there is
+    # nothing to report about not installing it.
+    assert js_trace._SUPPLIED["jest"] is None
+    assert js_trace._supply(tmp_path, "jest", 60.0) == (None, "")
+
+
+def test_the_wrapper_tool_is_version_pinned():
+    # c8 wraps any command, so it is independent of the project's runner and an instrument
+    # whose version moves between repositories is not one instrument.
+    assert js_trace._C8_VERSION.count(".") == 2
+
+
+def test_the_vitest_provider_is_not_pinned():
+    # @vitest/coverage-v8 declares one exact vitest version as its peer dependency, so a
+    # pinned provider would refuse to load on every project not on that release.
+    assert js_trace._SUPPLIED["vitest"] == "@vitest/coverage-v8"
+    assert "@" not in js_trace._SUPPLIED["vitest"].removeprefix("@")
+
+
+def test_a_vitest_project_with_no_vitest_on_disk_says_so_rather_than_nothing(tmp_path):
+    # The route was chosen by reading the project's own manifest and vitest is not installed.
+    # Reported as a reason, because otherwise the run fails minutes later with a sentence
+    # about coverage and the cause is never named.
+    put_in, unsupplied = js_trace._supply(tmp_path, "vitest", 60.0)
+    assert put_in is None
+    assert "vitest is not installed" in unsupplied
+
+
+def test_the_version_is_decided_from_the_manifest_text():
+    # Pure, and the read is its caller's, which is how the rest of this module is built.
+    assert js_trace.version_in('{"name": "vitest", "version": "3.2.7"}') == ("3.2.7", "")
+
+
+def test_every_unreadable_manifest_names_what_was_wrong_with_it():
+    # The reason travels with the absence, the way it does in major_in. An empty string alone
+    # would report success for a manifest nobody could read.
+    assert js_trace.version_in("not json at all")[1] == \
+        "its installed package.json is not valid JSON"
+    assert js_trace.version_in('{"name": "vitest"}')[1] == \
+        "its installed package.json declares no version"
+    assert js_trace.version_in("[]")[1] == \
+        "its installed package.json declares no version"
+    assert "not written as text" in js_trace.version_in('{"version": 3}')[1]
+    assert all(js_trace.version_in(text)[0] == "" for text in
+               ("not json", '{"name": "vitest"}', "[]", '{"version": 3}'))
+
+
+def test_a_scoped_package_is_read_at_its_own_path(tmp_path):
+    # A scoped name is a directory inside a directory, and it begins with the same character
+    # that separates a name from its version spec.
+    package = tmp_path / "node_modules" / "@vitest" / "coverage-v8"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "3.2.7"}')
+    text = js_trace._read_installed(package / "package.json")
+    assert text is not None and js_trace.version_in(text) == ("3.2.7", "")
+
+
+def test_a_provider_already_installed_is_left_alone(tmp_path):
+    # Installing over it would replace a provider the project chose with one this harness
+    # picked, and the version that produced the number would stop being the version named.
+    package = tmp_path / "node_modules" / "@vitest" / "coverage-v8"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "2.0.0"}')
+    assert js_trace._supply(tmp_path, "vitest", 60.0) == (None, "")

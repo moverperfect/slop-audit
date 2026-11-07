@@ -81,12 +81,6 @@ Feature: js_trace — running a JavaScript or TypeScript project's own suite to 
     And it reads the target's installed copy rather than any globally installed one, so the answer describes the code that will actually run
     But an unknown version comes back with the reason it is unknown, since the caller's guard read "not none and below thirty" and so drove jest --seed at a version nobody could identify
 
-  Scenario: _c8_available asks whether the coverage tool is installed in this project
-    Given a repository and a time limit
-    When _c8_available runs the coverage tool's version probe there without allowing an install, under a limit no longer than sixty seconds
-    Then it answers yes only when that probe succeeds
-    And a no becomes a not-applicable naming the coverage tool and how to add it, never a coverage number
-
   Scenario: _coverage_verdict decides L1.19 from a finished run and the coverage tool's branch totals
     Given the branch totals the coverage tool wrote, the exit code of the test command, and the name of the runtime that ran it
     When _coverage_verdict reads them
@@ -160,3 +154,19 @@ Feature: js_trace — running a JavaScript or TypeScript project's own suite to 
     When _read_installed reads it at the boundary
     Then the text comes back for the decider to parse
     But a file that cannot be read comes back as nothing, and the caller names that as the reason
+
+  Scenario: version_in decides which version a manifest declares, and says why it cannot
+    Given the text of an installed package's own manifest
+    When version_in reads the version it declares
+    Then it returns that version as written, because what matters is what is on disk about to run and not what the project declared it wanted
+    And it touches nothing, so it can be exercised on text alone and the declared reader beside it can be exercised on a file
+    But a manifest that is not valid data, that declares no version, or that declares one not written as text comes back empty WITH the reason it is empty, because an empty answer alone reports success for a manifest nobody could read and the run would then fail minutes later with a sentence about coverage instead
+
+  Scenario: _supply puts the coverage tool this route needs into the project's installed dependencies
+    Given a repository, the test runner this project uses and a time limit
+    When _supply works out which coverage tool that route needs and installs it without saving it to the project's manifest
+    Then it returns what went in, so the measured result can name the tool version that produced it
+    And a runner that carries its own coverage in the box needs nothing, and nothing is installed and nothing is reported
+    And the wrapper tool is version-pinned, because it wraps any command and an instrument whose version moves between repositories is not one instrument
+    And the runner's own provider is not pinned, because that provider declares one exact runner version as its peer and a pinned one would refuse to load on every project not on that release, so it tracks whatever the project installed
+    But a tool already installed is left alone, with the package's bare name read apart from its version spec because a scoped package begins with the same character that separates the two; and a route whose tool could not be worked out returns the reason instead, which the measured result carries, while an install that fails is not raised here because the route runs anyway and the absence arrives as a run that produced no coverage data

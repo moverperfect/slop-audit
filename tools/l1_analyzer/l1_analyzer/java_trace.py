@@ -35,19 +35,16 @@ runtime.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
 import tempfile
-import urllib.error
-import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal, TypedDict, cast
 
-from l1_analyzer import incomplete, toolchain
+from l1_analyzer import incomplete, supplied, toolchain
 from l1_analyzer.boundary import boundary
 from l1_analyzer.pytest_trace import (
     L1Result,
@@ -87,6 +84,7 @@ class BuildSystem(TypedDict):
     agent_from_environment: bool
     exec_glob: str | None
     randomized: tuple[str, ...] | None
+    test_reports: str
 
 
 # Maven is read first: a project carrying both builds its releases with Maven and keeps Gradle
@@ -107,6 +105,7 @@ _SYSTEMS: dict[str, BuildSystem] = {
         "exec_glob": None,
         # Surefire re-randomizes execution order per run, so no external plugin is needed.
         "randomized": ("-Dsurefire.runOrder=random",),
+        "test_reports": "**/target/surefire-reports/TEST-*.xml",
     },
     "gradle": {
         "build_files": ("build.gradle", "build.gradle.kts"),
@@ -134,6 +133,7 @@ _SYSTEMS: dict[str, BuildSystem] = {
         # L1.19 learned Gradle and L1.20 did not. Its randomization source is Surefire's own
         # runOrder and its evidence is the XML Surefire writes, and Gradle produces neither.
         "randomized": None,
+        "test_reports": "**/build/test-results/test/TEST-*.xml",
     },
 }
 
@@ -234,42 +234,26 @@ def _jdk(repo: Path, timeout_seconds: float, env: dict) -> str:
 # one instrument. 0.8.16 is the release Maven Central listed on 2026-11-07, and every measured
 # result names it.
 _JACOCO_VERSION = "0.8.16"
-_JACOCO_JARS = {
-    "agent": f"org.jacoco.agent/{_JACOCO_VERSION}/org.jacoco.agent-{_JACOCO_VERSION}-runtime.jar",
-    "cli": f"org.jacoco.cli/{_JACOCO_VERSION}/org.jacoco.cli-{_JACOCO_VERSION}-nodeps.jar",
-}
 _CENTRAL = "https://repo1.maven.org/maven2/org/jacoco/"
+# Read from Maven Central's own .sha1 sidecars on 2026-11-07. Pinned here rather than fetched
+# beside the jar, because a digest from the same server proves only that the server agrees
+# with itself. See l1_analyzer.supplied for why all three pins exist.
+_JACOCO_JARS = {
+    "agent": (f"org.jacoco.agent/{_JACOCO_VERSION}/org.jacoco.agent-{_JACOCO_VERSION}-runtime.jar",
+              "4325ec32eef129534b61041814d25ec88e3023ce"),
+    "cli": (f"org.jacoco.cli/{_JACOCO_VERSION}/org.jacoco.cli-{_JACOCO_VERSION}-nodeps.jar",
+            "00718402b9bf534b3c8dceb66408b3c568907e64"),
+}
 
 
-@boundary
 def _jacoco_jar(kind: Literal["agent", "cli"]) -> Path | str:
-    """The path to one of JaCoCo's two jars, fetched once into a cache, or the reason there is
-    none. The caller must handle the reason: a missing jar means no coverage for any Java
-    repository, and reporting that as a project's own failure would blame 75 projects for one
-    machine's missing download.
-
-    Maven Central publishes a .sha1 beside every artifact, and it is checked here. A pinned
-    version with an unverified download is still one instrument only as long as nothing in
-    between rewrites the bytes."""
-    tail = _JACOCO_JARS[kind]
-    cache = Path.home() / ".cache" / "l1_analyzer" / f"jacoco-{_JACOCO_VERSION}"
-    jar = cache / Path(tail).name
-    if jar.exists():
-        return jar
-    cache.mkdir(parents=True, exist_ok=True)
-    try:
-        with urllib.request.urlopen(_CENTRAL + tail, timeout=120) as response:
-            payload = response.read()
-        with urllib.request.urlopen(_CENTRAL + tail + ".sha1", timeout=60) as response:
-            want = response.read().decode().split()[0].strip()
-    except (OSError, urllib.error.URLError) as exc:
-        return f"JaCoCo {_JACOCO_VERSION} could not be fetched from Maven Central ({exc})"
-    got = hashlib.sha1(payload).hexdigest()
-    if got != want:
-        return (f"the JaCoCo {kind} jar downloaded from Maven Central does not match its "
-                f"published sha1 (got {got}, expected {want})")
-    jar.write_bytes(payload)
-    return jar
+    """The path to one of JaCoCo's two jars, fetched once onto this machine, or the reason
+    there is none. The caller must handle the reason: a missing jar means no coverage for any
+    Java repository, and reporting that as a project's own failure would blame 75 projects for
+    one machine's missing download."""
+    tail, digest = _JACOCO_JARS[kind]
+    into = supplied.cache_dir("jacoco", _JACOCO_VERSION) / Path(tail).name
+    return supplied.fetched(_CENTRAL + tail, into, digest, "sha1")
 
 
 def _branch_totals(xml_text: str) -> tuple[int, int]:
@@ -500,6 +484,16 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
         produced = [] if run.returncode == 124 else _exec_files(build, repo, data)
         if not produced:
             return _coverage_verdict(None, run.returncode, jdk, timeout_seconds)
+        if not _ran_tests(_test_evidence(repo, build)):
+            # The defect this catches, found on 2026-11-07 against elunez/eladmin: the agent
+            # recorded 3493 branches off the compiled classes and nothing covered, and the
+            # verdict published 0.0 per cent with "suite passed". L1.20 said in the same row
+            # that the suite had run no tests at all. A zero reads as a project whose tests
+            # reach nothing, and the truth was that no test ran, which is a fact about the
+            # build rather than about their tests. The evidence is the one L1.20 already
+            # reads: the per-test result files the build writes.
+            return _na("the suite ran no tests, so the share it exercises is not a number "
+                       f"(no test results under {build['how']['test_reports']})")
         classes = _production_classes(repo)
         if not classes:
             return _na("the build produced no compiled classes to report coverage over")
@@ -538,28 +532,32 @@ _COUNTED = ("tests", "failures", "errors", "skipped")
 
 
 @boundary
-def _reports(repo: Path) -> list[Path]:
-    """Every Surefire result file under the repo, one per test class, in each module's
-    `target/surefire-reports/`. Globbed across the whole tree so a multi-module build counts
-    all its modules and not just the root."""
-    return sorted(repo.glob("**/target/surefire-reports/TEST-*.xml"))
+def _reports(repo: Path, build: JavaBuild) -> list[Path]:
+    """Every per-test-class result file the build wrote, read from where that build system
+    writes them. Globbed across the whole tree so a multi-module build counts all its modules
+    and not just the root."""
+    return sorted(repo.glob(build["how"]["test_reports"]))
 
 
 @boundary
-def _clear_reports(repo: Path) -> None:
-    """Delete the previous run's Surefire results before starting the next one.
+def _clear_reports(repo: Path, build: JavaBuild) -> None:
+    """Delete the previous run's test results before starting the next one.
 
-    Maven leaves them on disk. Without this, a seed that fails to compile inherits the
+    The build leaves them on disk. Without this, a seed that fails to compile inherits the
     reports the seed before it wrote, and the harness reads a suite that never ran this time
     as a suite that ran and passed."""
-    for report in _reports(repo):
+    for report in _reports(repo, build):
         report.unlink(missing_ok=True)
 
 
 @boundary
-def _surefire_evidence(repo: Path) -> str:
-    """What Surefire recorded about the run that just finished, as the `Tests run:` line the
-    readers above expect, or a sentence saying why there is no count.
+def _test_evidence(repo: Path, build: JavaBuild) -> str:
+    """What the test runner recorded about the run that just finished, as the `Tests run:`
+    line the readers above expect, or a sentence saying why there is no count.
+
+    Named for the evidence rather than for Surefire, because it reads Gradle's reports as
+    well now and a name that said Surefire would be false on half the Java corpus. Both
+    systems write the same four attributes per test class, so one parse serves both.
 
     Not Maven's console log. `-q` is on every command this module runs for the same reason
     it is on the coverage command: to keep an untrusted project's build chatter out of the
@@ -573,7 +571,7 @@ def _surefire_evidence(repo: Path) -> str:
     Surefire writes for machines and `-q` does not touch it, so read that and let the console
     go back to being chatter. Coverage already worked this way, reading jacoco.xml rather
     than the log, which is why coverage kept measuring while determinism refused."""
-    reports = _reports(repo)
+    reports = _reports(repo, build)
     if not reports:
         return _NO_REPORTS
     totals = dict.fromkeys(_COUNTED, 0)
@@ -632,11 +630,11 @@ def test_determinism(repo: Path, runs: int, timeout_seconds: float, runtime_over
     def outcomes() -> Iterable[tuple[int, str]]:
         # Lazy, so the verdict's return on a timed-out or never-run seed stops the rest.
         for _ in range(runs):
-            _clear_reports(repo)
+            _clear_reports(repo, build)
             run = _run_untrusted(
                 [build["command"], "-q", *randomized, "test"],
                 cwd=repo, env=env, timeout_seconds=timeout_seconds,
             )
-            yield run.returncode, _surefire_evidence(repo)
+            yield run.returncode, _test_evidence(repo, build)
 
     return _determinism_verdict(outcomes(), jdk, timeout_seconds)

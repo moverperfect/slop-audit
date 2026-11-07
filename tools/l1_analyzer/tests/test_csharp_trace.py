@@ -58,12 +58,15 @@ def test_a_timed_out_run_is_named_rather_than_scored():
     assert "timed out" in r["details"]
 
 
-def test_a_run_that_wrote_no_cobertura_report_names_the_missing_collector():
-    # No report means the collector was never referenced, NOT that coverage is 0.
+def test_a_run_that_wrote_no_cobertura_report_blames_the_suite_not_the_collector():
+    # No report means the suite did not build or ran no tests, NOT that coverage is 0, and no
+    # longer that the collector is unreferenced: this harness supplies the collector itself,
+    # so a reader told to reference coverlet.collector would configure something that was
+    # never missing.
     r = csharp_trace._coverage_verdict(None, 0, "d", 300.0)
     assert r["band"] == "n/a" and r["value"] == "n/a"
-    assert "coverlet.collector" in r["details"]
-    assert "coverage.cobertura.xml not produced" in r["details"]
+    assert "did not build or ran no tests" in r["details"]
+    assert "needs coverlet.collector in the test project" not in r["details"]
 
 
 def test_branches_valid_of_zero_is_absent_not_zero_percent_and_carries_its_remedy():
@@ -143,3 +146,41 @@ def test_no_runs_at_all_is_absent_not_a_clean_sweep():
     # 0 of 0 satisfies "every run passed". It must not band Healthy.
     r = csharp_trace._determinism_verdict([], "d", 300.0)
     assert r["band"] == "n/a" and r["value"] == "n/a"
+
+
+# --- coverlet is supplied by the harness, not required of the test project -----------------
+
+def test_the_collector_is_named_by_version_and_pinned_by_digest():
+    # Nine of the twelve C# repositories measured by 2026-11-05 reported no coverage because
+    # their test projects do not reference coverlet.collector. The test platform finds no
+    # collector, prints "Unable to find a datacollector", and reports the suite as passed with
+    # no coverage at all: a green run and a silent absence.
+    assert csharp_trace._COVERLET_VERSION in csharp_trace._COVERLET_URL
+    assert csharp_trace._COVERLET_SHA512.endswith("==")
+    assert len(csharp_trace._COVERLET_SHA512) == 88, "a base64 sha512 is 88 characters"
+
+
+def test_the_adapter_folder_is_the_one_every_host_can_load():
+    # The package ships four framework folders. netstandard2.0 is chosen because the test
+    # platform loads an adapter built for it under any host, so nothing has to guess which
+    # framework the project targets. Verified against a net10.0 host on 2026-11-07: the
+    # netstandard2.0 collector produced the same 2-of-4 report as the net10.0 one.
+    assert csharp_trace._COVERLET_ADAPTER == "build/netstandard2.0"
+
+
+def test_a_report_that_was_never_written_blames_the_suite_not_a_missing_package():
+    # The reason had to change with the mechanism. "needs coverlet.collector in the test
+    # project" would send a reader to add a package reference that was never the problem,
+    # because this harness supplies the collector itself.
+    r = csharp_trace._coverage_verdict(None, 0, "dotnet 9", 300.0)
+    assert r["band"] == "n/a" and r["value"] == "n/a"
+    assert "coverlet" in r["details"] and "supplied" in r["details"]
+    assert "needs coverlet.collector" not in r["details"]
+
+
+def test_the_measured_detail_names_the_coverlet_version_that_produced_it():
+    # A number from one version of an instrument is not comparable with a number from
+    # another, so the version travels with the number.
+    r = csharp_trace._coverage_verdict((2, 4), 0, "dotnet 9", 300.0)
+    assert r["value"] == 50.0
+    assert csharp_trace._COVERLET_VERSION in r["details"]

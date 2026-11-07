@@ -71,3 +71,10 @@ Feature: csharp_trace — the L1.19 and L1.20 runtime harness for C# repositorie
     When _branch_totals reads the branch attributes off its top-level element
     Then it hands back the covered count first and the valid count second, because the verdict takes them that way round and the report writes them the other
     But a report carrying neither attribute hands back nothing at all, since that is a schema this reader does not know rather than a project with no branches, and reading it as zero would publish a grade on coverage nobody measured
+
+  Scenario: _collector puts coverlet's data collector on the machine so no test project has to reference it
+    Given nothing but the version pinned for coverlet
+    When _collector fetches the package, checks it against the digest pinned for it, unpacks it and looks for the adapter directory inside
+    Then it returns the directory the test platform should be pointed at, fetched and unpacked once and reused by every later repository
+    And the folder chosen is the one the test platform can load under any host, so nothing has to guess which framework the project targets
+    But a package that cannot be fetched, whose digest does not match, that cannot be unpacked, or that carries no adapter directory comes back as a reason naming this harness rather than the project, because a collector the harness could not supply is no coverage for any C# repository in the sample and a message naming the package would send a reader to add a reference that was never missing
