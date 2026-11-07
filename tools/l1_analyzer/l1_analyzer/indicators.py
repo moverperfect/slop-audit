@@ -309,6 +309,12 @@ def compute_source_indicators(
     if classify_state_bounds:
         from l1_analyzer import state_bounds
         results["L1.18b"] = state_bounds.classify(repo, lang)
+        # L1.18p, promiscuous state mutation. Gated with the other refinements for the same
+        # reason: a pre-registered run passes False and keeps exactly the registered set, so
+        # an exploratory indicator defined after collection began cannot touch a registered
+        # number. Defined in the amendment of 2026-11-05 and reported beside L1.18.
+        from l1_analyzer import promiscuous
+        results["L1.18p"] = promiscuous.promiscuous_state(repo, lang)
         from l1_analyzer import path_cover
         results["path_cover"] = path_cover.cover_paths(repo, lang)
         # Additive, gated with the other refinements so frozen/pre-registered runs
@@ -388,9 +394,9 @@ def _data_literal_lines(node: Node, containers: frozenset[str], literals: frozen
     """Lines spanned by data tables under `node`. A counted table is not recursed into, so
     nested tables are counted once rather than compounded.
 
-    What counts as a table is `data_tables`, shared with L1.13. It was spelled here too,
-    as "a container spanning twelve lines or more", and on 2026-09-01 I widened the copy in
-    L1.13 and left this one. For half a day the same file was data to one indicator and code
+    What counts as a table is `data_tables`, shared with L1.13 and spelled nowhere else.
+    A second spelling here, such as "a container spanning twelve lines or more", drifts the
+    moment one copy is widened, and then the same file is data to one indicator and code
     to the other, which is the one-fact-two-owners shape this package reports in other
     people's code."""
     from l1_analyzer import data_tables
@@ -429,7 +435,7 @@ def _code_line_count(src: bytes, ext: str) -> int:
     """Lines of a file that are code, not a large data literal. Unknown languages (or
     a parse failure) get no discount and fall back to the raw line count."""
     total = len(src.splitlines())
-    # The empty string used to stand in for both "this extension has no grammar" and a
+    # An empty string would stand in for both "this extension has no grammar" and a
     # grammar key, and `_LITERAL_NODES` was then asked about it.
     lang = god_file_language(ext)
     # The absence is read before the table, not through it. `None` reached `.get` and then
@@ -455,9 +461,9 @@ def _god_file_reason(f: Path, repo: Path, has_packages: bool) -> str | None:
     The scope is the finite-testability meter's, so L1.17 is declared under it in
     scope.SCOPES and a change to that scope names L1.17 among the numbers it moves.
 
-    This function used to read the generated-file marker itself, on the stated
-    grounds that excluding machine output here alone left the other indicators'
-    published numbers undisturbed. It left them wrong instead: every other measure
+    This function does not read the generated-file marker itself. Excluding machine output
+    here alone would leave the other indicators' published numbers undisturbed and
+    therefore wrong: every other measure
     read a parser table or a build stamp as code somebody wrote. _bucket_reason now
     reads the marker for all of them, and this function asks it rather than the file."""
     return _bucket_reason(f, repo, has_packages, PRODUCTION_WITHOUT_CONFORMANCE)
@@ -576,12 +582,12 @@ def _runtime_coverage(repo: Path, lang: str, timeout_seconds: float,
     Two disclosures, both here rather than in nine harnesses. A figure over part of a
     workspace is a different number from one over all of it, so the scope prints beside the
     figure. And a language whose harness reads no arguments says they were given and not
-    applied: measuring as though nothing had been asked is a reading that quietly narrowed,
-    which is worse than one that refuses.
+    applied, because measuring as though nothing was asked is a reading that quietly
+    narrows, which is worse than one that refuses.
 
-    `harness` is required and has no default. It was `None` meaning the module's own table
-    for about a minute, and this repository's own clause 14 named it: a default absorbs the
-    caller's omission, so a caller that meant the real table cannot be told from one that
+    `harness` is required and has no default. `None` meaning the module's own table is what
+    this repository's own clause 14 names: a default absorbs the caller's omission, so a
+    caller that meant the real table cannot be told from one that
     forgot to say. The place that knows a run is meant to execute somebody's test suite is
     the place that names the harness, which is one level up."""
     run = harness.get(lang)
@@ -690,15 +696,15 @@ def _count_type_escapes_in_tree(root: Node, cfg: LangCfg) -> int:
     matching parent nodes (which would double count) or the builtin `any()` call.
 
     Two refinements keep the count on annotations and suppressions rather than on
-    prose and data, both of which the meter used to charge against itself:
+    prose and data, both of which the meter must not charge against itself:
 
     A leaf inside a string is data, not an annotation. `("Any",)` in a pattern table,
     an "object" key in a C# message, a "dynamic" label: none of them opt out of a type
     checker. In a language whose escape token is `object` or `Object`, charging every
     string that says "object" would swamp the measure.
 
-    That exclusion used to be the whole string rule, and it called its own cost, a
-    stringified forward reference, rare. It is not rare. `cast("dict[str, Any]", ctx)`
+    That exclusion is not the whole string rule, because the cost it would carry, a
+    stringified forward reference, is not rare. `cast("dict[str, Any]", ctx)`
     is the ordinary way to write the one acknowledged escape at a framework seam whose
     signature forces `dict[str, Any]`, and the exclusion dropped it. So the same code
     scored 2 unquoted and 1 quoted, and a reader could move the number by adding
@@ -811,10 +817,10 @@ def _compute_type_escapes(repo: Path, lang: str) -> L1Result:
 
     There is no minimum denominator, and the absence of one is the rule.
 
-    This read `if total_loc > 1000 else 0.0` until 2026-08-15. Below a thousand
-    production lines it published 0.0 escapes per kLOC and band Healthy however many
-    escape hatches the input actually held: a twenty-line file of nothing but `Any`
-    scored the same clean as a file with none. That is not an empty-set claim, which
+    A floor such as `if total_loc > 1000 else 0.0` publishes 0.0 escapes per kLOC and
+    band Healthy below a thousand production lines, however many escape hatches the input
+    actually holds: a twenty-line file of nothing but `Any` would score the same clean as
+    a file with none. That is not an empty-set claim, which
     would be honest; it is a fabricated number over a non-empty input, written into
     the one field a reader looks at, and it is the worse of the two failures because
     the input was there to be measured and was measured correctly right up to the
@@ -840,7 +846,7 @@ def _compute_type_escapes(repo: Path, lang: str) -> L1Result:
     band cannot tell them apart, which is the L1.8 precedent four hundred lines up.
 
     The denominator is now printed exactly rather than as `~{n}kLOC`. Rounded to
-    whole thousands it read "~0kLOC" for every input the floor used to swallow, so
+    whole thousands it read "~0kLOC" for every input a floor would swallow, so
     the disclosure that exists to let a reader recompute the ratio hid the only term
     that moved. A count and its exact denominator are recomputable at any size.
     """
@@ -910,9 +916,9 @@ def _compute_decision_space(repo: Path, lang: str) -> L1Result:
 def _compute_external_indicators(repo: Path, lang: str) -> Panel:
     """L1.13 near-duplicate code, measured here since 2026-08-19 rather than shelled out.
 
-    It was delegated to jscpd, which was installed on no machine that ever ran this panel,
-    so L1.13 reported n/a on every repository this instrument has measured, both validation
-    controls included. An indicator that has never produced a number is not a lenient
+    Not delegated to jscpd. A tool installed on no machine that runs this panel makes L1.13
+    report n/a on every repository the instrument measures, validation controls included.
+    An indicator that has never produced a number is not a lenient
     indicator: it is a column in a published panel nobody has read, and since n/a is
     excluded from both halves of the slop fraction, the panel measured nineteen things
     while saying twenty.

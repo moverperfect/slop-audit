@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import tempfile
@@ -490,6 +491,11 @@ def _suite_ran(runner: str, output: str) -> bool:
     return any(marker in output for marker in _RAN_MARKERS[runner])
 
 
+# vitest prints "Tests  2 failed" and jest prints "Tests:  2 failed". A non-zero count is a
+# test that failed; a non-zero exit code with no such count is the run itself.
+_FAILING_COUNT = re.compile(r"[1-9]\d*\s+failed")
+
+
 def _failure_summary(output: str) -> str:
     """A line that names the failure, so a nonzero run surfaces a reason a reader can act on
     rather than a bare score."""
@@ -513,10 +519,14 @@ def _determinism_verdict(per_seed: list[tuple[int, str]], runner: str, runtime: 
         {"unit": "seed",
          "timed_out": "a randomized run timed out",
          "no_runs": "no shuffled-order runs were made; determinism not measured",
-         "describe": f"shuffled-order {runner} runs passed cleanly (under {runtime})"},
+         "describe": f"shuffled-order {runner} runs passed cleanly (under {runtime})",
+         "build_failed": f"the tests all passed and the run did not, under {runtime}"},
         lambda output: _suite_ran(runner, output),
         _failure_summary,
         lambda _returncode, _output: f"no {runner} tests executed under {runtime}",
+        # Both runners print a failing count in their summary. A run that exits non-zero
+        # with none of them is a run the runner itself did not call a test failure.
+        lambda output: _FAILING_COUNT.search(output) is not None,
         timeout_seconds=timeout_seconds,
     )
 

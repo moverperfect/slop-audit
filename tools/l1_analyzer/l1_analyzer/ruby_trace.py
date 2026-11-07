@@ -50,6 +50,14 @@ _SUMMARY = {
     "minitest": re.compile(r"(\d+) runs?, \d+ assertions?, \d+ (?:failures?|errors?)[^\n]*"),
 }
 
+# The failing count out of the same summary line. RSpec writes "5 examples, 2 failures" and
+# Minitest writes "5 runs, 9 assertions, 2 failures, 1 errors", so the two shapes differ in
+# where the number sits and both are read here rather than inferred from an exit code.
+_FAILURES = {
+    "rspec": re.compile(r"\d+ examples?, (\d+) failures?"),
+    "minitest": re.compile(r"\d+ runs?, \d+ assertions?, (\d+) failures?, (\d+) errors?"),
+}
+
 # `bundle exec` commands per runner. RSpec and Minitest each randomize order natively.
 _DETERMINISM_COMMAND = {
     "rspec": lambda bundle, seed: [bundle, "exec", "rspec", "--order", "random", "--seed", str(seed)],
@@ -90,8 +98,9 @@ ResultSet = dict[str, Command]
 def _on_path(tool: str) -> str | None:
     """Where a tool is on PATH, or nothing.
 
-    One function and the tool's name at the call site. It was two, `_ruby` and `_bundle`,
-    identical once the one string in each was erased, which is the shape clause 1 names."""
+    One function and the tool's name at the call site. Two functions, `_ruby` and
+    `_bundle`, are identical once the one string in each is erased, which is the shape
+    clause 1 names."""
     return shutil.which(tool)
 
 
@@ -106,9 +115,9 @@ def _lock_has_rspec(repo: Path) -> bool:
     The other two are read independently, so a lock file that says nothing cannot by itself
     decide the answer, and when no signal fires the caller refuses with a reason.
 
-    The GEM ENTRY, not the substring. It was `"rspec" in <the whole file>`, which any
-    project depending on rspec-expectations satisfies, and that gem stands alone: a Minitest
-    project can use RSpec's matchers without RSpec. Such a project was read as an RSpec
+    The GEM ENTRY, not the substring. `"rspec" in <the whole file>` is satisfied by any
+    project depending on rspec-expectations, and that gem stands alone: a Minitest project
+    can use RSpec's matchers without RSpec. Such a project reads as an RSpec
     suite, and the harness then ran a binary that is not installed there."""
     return bool(_RSPEC_GEM.search(text_or_empty(repo / "Gemfile.lock")))
 
@@ -150,6 +159,15 @@ def _ruby_version(ruby: str, repo: Path, timeout_seconds: float, env: Environmen
 def _ran(runner: str, output: str) -> int:
     """Total tests the runner reported across its summary lines. Zero means nothing ran."""
     return sum(int(match.group(1)) for match in _SUMMARY[runner].finditer(output))
+
+
+def _failed(runner: str, output: str) -> int:
+    """Failing tests the runner reported across its summary lines.
+
+    Read from the runner's own count rather than from the exit code, which is non-zero for a
+    broken build as well as for a failing test and cannot tell the two apart."""
+    return sum(int(group) for match in _FAILURES[runner].finditer(output)
+               for group in match.groups())
 
 
 def _summary_line(runner: str, output: str) -> str:
@@ -254,10 +272,14 @@ def _determinism_verdict(per_seed: list[tuple[int, str]], runner: str, runs: int
         {"unit": "seed",
          "timed_out": "a randomized run timed out",
          "no_runs": "no randomized-order runs were made; determinism not measured",
-         "describe": f"randomized-order runs passed cleanly (under {version})"},
+         "describe": f"randomized-order runs passed cleanly (under {version})",
+         "build_failed": f"the tests all passed and the run did not, under {version}"},
         lambda output: _ran(runner, output) > 0,
         lambda output: _summary_line(runner, output),
         lambda returncode, output: f"exit {returncode}: {_first_line(output)}, under {version}",
+        # Both runners put the failure count in the same summary line the reader above
+        # already finds, so a non-zero count there is a failing test and nothing else is.
+        lambda output: _failed(runner, output) > 0,
         timeout_seconds=timeout_seconds,
     )
 

@@ -57,6 +57,9 @@ from l1_analyzer.pytest_trace import (
 
 # Surefire's per-run summary, e.g. "Tests run: 12, Failures: 0, Errors: 0, Skipped: 0".
 _SUREFIRE = re.compile(r"(Tests run: \d+[^\n]*)")
+# The two counts in that line that mean a test failed. Skipped is not a failure and Tests run
+# is the denominator.
+_FAILED = re.compile(r"(?:Failures|Errors): (\d+)")
 
 
 class BuildSystem(TypedDict):
@@ -510,6 +513,16 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
     return _coverage_verdict(branches, run.returncode, jdk, timeout_seconds)
 
 
+def _failing_tests(evidence: str) -> bool:
+    """Whether the evidence shows a test that failed, as against a build that did.
+
+    Read from the counts Surefire wrote rather than from the build's exit code. A
+    multi-module build whose tested module passes and whose next module fails to compile
+    exits non-zero with every test green, and alibaba/arthas read 0/5 that way on
+    2026-11-07: 31 tests in every seed, no failures, no errors, one later module broken."""
+    return any(int(count) > 0 for count in _FAILED.findall(evidence))
+
+
 def _ran_tests(evidence: str) -> bool:
     """True when Surefire actually ran tests, false when nothing ran - a compilation error,
     or a module with no tests. This is the difference between a real determinism data point
@@ -598,13 +611,15 @@ def _determinism_verdict(outcomes: Iterable[tuple[int, str]], jdk: str,
         {"unit": "seed",
          "timed_out": "a seed timed out",
          "no_runs": "no randomized-order runs were made; determinism not measured",
-         "describe": f"randomized-order runs passed cleanly (under {jdk})"},
+         "describe": f"randomized-order runs passed cleanly (under {jdk})",
+         "build_failed": f"the tests all passed and the build did not, under {jdk}"},
         _ran_tests,
         _surefire_summary,
         # Two ways to have no count, and they are different news. No report at all means
         # Maven never got as far as running the suite. An unreadable one means it did and we
         # cannot tell what happened, which is a broken measurement and not a broken project.
         lambda _returncode, evidence: f"{evidence} under {jdk}",
+        _failing_tests,
         timeout_seconds=timeout_seconds,
     )
 

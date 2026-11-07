@@ -188,10 +188,15 @@ def _determinism_verdict(outcomes: list[tuple[int, str]], toolchain: str,
         {"unit": "seed",
          "timed_out": "a randomized run timed out",
          "no_runs": "no shuffled-order runs were made; determinism not measured",
-         "describe": f"shuffled-order runs passed cleanly (under {toolchain})"},
+         "describe": f"shuffled-order runs passed cleanly (under {toolchain})",
+         "build_failed": f"the tests all passed and the build did not, under {toolchain}"},
         _ran_tests,
         _first_line,
         lambda _returncode, _output: f"no test packages built or executed under {toolchain}",
+        # `--- FAIL` heads every failing test go test prints. A package that does not
+        # compile is reported as `FAIL\t<pkg> [build failed]`, which carries no `--- FAIL`,
+        # so a broken build is told from a failing test by the marker rather than the code.
+        lambda output: "--- FAIL" in output,
         timeout_seconds=timeout_seconds,
     )
 

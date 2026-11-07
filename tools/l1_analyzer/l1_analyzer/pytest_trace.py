@@ -46,9 +46,9 @@ class L1Result(TypedDict):
     """One indicator's published reading: what it measured, how that grades, and the
     sentence saying what was read.
 
-    Total, and it was `total=False` until 2026-08-19. Under that declaration a producer
-    could ship a band with no details and nothing said so, and three did: L1.9, L1.10 and
-    L1.11 published a grade with no sentence naming what was looked for or where. The
+    Total, rather than `total=False`. Under a partial declaration a producer can ship a
+    band with no details and nothing says so, which is how an indicator comes to publish
+    a grade with no sentence naming what was looked for or where. The
     details line is the difference between a grade and a measurement, so it is required
     rather than optional."""
     value: float | int | str
@@ -200,12 +200,14 @@ class RunWords(TypedDict):
     timed_out: str       # what a timed-out attempt is called: "a randomized run timed out"
     no_runs: str         # the sentence for zero attempts
     describe: str        # the tail of the details line, after "N of M "
+    build_failed: str    # the sentence for a run whose tests all passed and whose build did not
 
 
 def determinism_tally(outcomes: Iterable[tuple[int, str]], words: RunWords,
                       ran_tests: Callable[[str], bool],
                       summarise: Callable[[str], str],
-                      why_it_did_not_run: Callable[[int, str], str], *,
+                      why_it_did_not_run: Callable[[int, str], str],
+                      failures: Callable[[str], bool], *,
                       timeout_seconds: float) -> L1Result:
     """L1.20 from a sequence of finished runs. No I/O, so it can be asserted as a value.
 
@@ -228,6 +230,11 @@ def determinism_tally(outcomes: Iterable[tuple[int, str]], words: RunWords,
     cost a day: when every timeout refusal in this package learned to name the seconds it
     allowed, this one rule had to be edited in five places by hand.
 
+    `failures` is what separates a flaky suite from a broken build, and it has to come from
+    the caller because only the caller can read its own runner's evidence. An exit code
+    alone cannot tell them apart: a multi-module build whose tested module passes and whose
+    next module fails to compile exits non-zero with every test green.
+
     What the three needed was two things. A word for what a timed-out attempt is called,
     because "a randomized run timed out" and "a seed timed out" are different sentences
     about one event. And the reason a suite did not run, read from the outcome rather than
@@ -248,8 +255,19 @@ def determinism_tally(outcomes: Iterable[tuple[int, str]], words: RunWords,
                        f"{why_it_did_not_run(returncode, output)}); determinism not measured")
         if returncode == 0:
             passing += 1
-        else:
+        elif failures(output):
             failing.append(f"{words['unit']} {made}: {summarise(output)}")
+        else:
+            # The tests ran and none of them failed, and the build still exited non-zero.
+            # That is a broken build, not a flaky suite, and PREREGISTRATION.md section 2.4
+            # rules on it: a repository whose suite cannot be run, naming a broken build, is
+            # recorded as such and excluded from L1.20 rather than scored.
+            #
+            # Measured on alibaba/arthas, 2026-11-07: 31 tests ran in every one of five
+            # seeds with no failures and no errors, one later module failed to compile, and
+            # this read 0/5. Maximal flakiness, about a suite that passed every time.
+            return _na(f"{words['build_failed']} ({words['unit']} {made}: "
+                       f"{summarise(output)}); determinism not measured")
 
     if made == 0:
         return _na(words["no_runs"])
@@ -300,9 +318,8 @@ def coverage_verdict(*, covered: int | None, total: int | None, returncode: int,
                      how: str, toolchain: str) -> L1Result:
     """L1.19 from a finished run: the share of decisions the tests reached, or why not.
 
-    One function for every language. It was written seven times, once per runner, and reading
-    those seven together is what showed them to be the same: each asks the same four questions
-    in the same order. Did the suite time out. Did the coverage tool write a report at all.
+    One function for every language, rather than one per runner. All seven ask the same
+    four questions in the same order. Did the suite time out. Did the coverage tool write a report at all.
     Did it find anything with a branch in it. What share was covered, and what band is that.
 
     What differed was the words and one piece of arithmetic. Java's tool reports covered and

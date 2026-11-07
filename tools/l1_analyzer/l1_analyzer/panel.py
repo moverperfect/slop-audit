@@ -27,6 +27,7 @@ from l1_analyzer.dead_code import DeadCodeRow
 from l1_analyzer.honest_code import ConformityRow
 from l1_analyzer.interleaving_robustness import InterleavingRobustnessResult
 from l1_analyzer.path_cover import PathCover
+from l1_analyzer.promiscuous import Reading as PromiscuityReading
 from l1_analyzer.prove import ProofRun
 from l1_analyzer.pytest_trace import L1Result
 from l1_analyzer.race_harness import RaceResult
@@ -43,6 +44,11 @@ Panel = TypedDict("Panel", {
     # L1.18b is the state-bounds refinement and reads nothing like a band and a value: it
     # carries the findings, the counts and the census that make the number readable.
     "L1.18b": StateReading,
+    # L1.18p is promiscuous state mutation, and it carries four numbers rather than one, so
+    # it has no band: a band implies a threshold and none was set for it in advance. The
+    # string is the reason it could not be read, which for five of the nine languages this
+    # analyzer parses is that nobody wrote the rule for them.
+    "L1.18p": "PromiscuityReading | str",
     # L1.12 and L1.14 carry findings beside the band, the same shape L1.21's row carries.
     # Each was declared as a mapping of anything to anything while writing ten and seven
     # fields, and the findings are what makes the number readable.
@@ -65,8 +71,8 @@ Panel = TypedDict("Panel", {
     "race": RaceResult,
     "interleaving_robustness": InterleavingRobustnessResult,
     # What `--prove` did, built by the CLI rather than by an indicator: a verdict, what it
-    # attempted, and every record it made. It was declared as a list of records, which is
-    # what the summary CONTAINS rather than what it is.
+    # attempted, and every record it made. It is not a list of records, which is what the
+    # summary CONTAINS rather than what it is.
     "proofs": ProofRun,
     # The language the audit ran as, which the card prints and several readers branch on.
     "lang": str,

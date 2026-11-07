@@ -170,3 +170,10 @@ Feature: java_trace — running a Java project's own test suite to measure branc
     Then it names the coverage tool's own reporting program rather than either build system's report task, so the arithmetic behind every published number is one piece of code
     And every directory of compiled code is named, because a single fixed path finds a fraction of a build of many modules
     But the Java it runs is named plainly, so the pinned runtime that ran the suite is the one that reads the recordings, and not whichever Java the analyzer's own shell would find
+
+  Scenario: _failing_tests tells a test that failed from a build that did
+    Given what the test runner recorded about one run
+    When _failing_tests reads the failure and error counts out of it
+    Then it reports a failing test only when one of those counts is above zero
+    And a skipped test is not a failure, and the count of tests that ran is the denominator rather than a failure
+    But it never reads the build's exit code, because a build of many modules whose tested module passes and whose next module fails to compile exits non-zero with every test green, and read that way one repository scored no clean runs out of five while thirty-one tests passed in every one of them

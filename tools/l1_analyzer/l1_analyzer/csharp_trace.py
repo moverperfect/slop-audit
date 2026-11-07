@@ -46,6 +46,9 @@ _BRANCHES_VALID = re.compile(r"<coverage[^>]*\bbranches-valid=\"(\d+)\"")
 _BRANCHES_COVERED = re.compile(r"<coverage[^>]*\bbranches-covered=\"(\d+)\"")
 # `dotnet test` prints one of these banners only when the test runner actually executed a
 # suite. Their absence means the build failed or no tests were discovered, not 0/5.
+# `dotnet test` prints "Failed:     2" in its own banner. A non-zero count there is a test
+# that failed; a zero count with a non-zero exit code is the build.
+_NONZERO_FAILED = re.compile(r"Failed:\s*([1-9]\d*)")
 _RAN = ("Passed!", "Failed!", "Passed: ", "Failed: ", "Total tests:", "Passed :", "Failed :")
 
 
@@ -196,10 +199,14 @@ def _determinism_verdict(outcomes: Iterable[tuple[int, str]], sdk: str,
          "timed_out": "a run timed out",
          "no_runs": "no `dotnet test` runs were made; determinism not measured",
          "describe": f"`dotnet test` runs passed cleanly (order is scheduler-varied, "
-                     f"not seed-controlled; under {sdk})"},
+                     f"not seed-controlled; under {sdk})",
+         "build_failed": f"the tests all passed and the build did not, under {sdk}"},
         _ran_tests,
         _first_line,
         lambda _returncode, _output: f"no test project built or executed under {sdk}",
+        # `dotnet test` prints "Failed: N" in its own banner, and "Failed!" when a test
+        # failed. Either says a test failed rather than the build.
+        lambda output: "Failed!" in output or _NONZERO_FAILED.search(output) is not None,
         timeout_seconds=timeout_seconds,
     )
 
