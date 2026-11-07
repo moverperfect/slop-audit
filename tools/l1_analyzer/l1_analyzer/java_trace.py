@@ -3,12 +3,17 @@ pytest_trace, rust_trace and go_trace. It actually executes the target project's
 suite (untrusted code, in a new process group with a hard timeout, exactly like the other
 paths) rather than reporting n/a.
 
-- **L1.19 decision-space coverage**: branch coverage from JaCoCo. `./mvnw -q test
-  jacoco:report` runs the suite and writes `target/site/jacoco/jacoco.xml`; the report-level
-  `<counter type="BRANCH">` is the grand total of covered and missed branches across the
-  project, so `covered / (covered + missed)` is the decision-space fraction. JaCoCo measures
-  real branches, so this is the direct analogue of coverage.py's branch totals, and the
-  details string says so.
+- **L1.19 decision-space coverage**: branch coverage from JaCoCo, which this harness supplies
+  rather than requiring the target to ship it. `./mvnw -q
+  org.jacoco:jacoco-maven-plugin:VERSION:prepare-agent test
+  org.jacoco:jacoco-maven-plugin:VERSION:report` names the plugin by full coordinates, so it
+  runs on a project whose pom.xml never declares JaCoCo. `prepare-agent` sets `argLine` for
+  Surefire and must precede `test`; `report` must follow it. Each module writes
+  `target/site/jacoco/jacoco.xml`, the report-level `<counter type="BRANCH">` gives that
+  module's covered and missed branches, and summing the modules gives the project totals, so
+  `covered / (covered + missed)` is the decision-space fraction. JaCoCo measures real
+  branches, so this is the direct analogue of coverage.py's branch totals, and the details
+  string says so and names the JaCoCo version.
 - **L1.20 test determinism**: `./mvnw -q -Dsurefire.runOrder=random test` run five times,
   counting the runs where the whole suite passes. Surefire re-randomizes execution order per
   run, so that is the randomization source and no external plugin is needed. Whether a run
@@ -30,13 +35,17 @@ runtime.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
+import tempfile
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, cast
 
 from l1_analyzer import incomplete, toolchain
 from l1_analyzer.boundary import boundary
@@ -53,39 +62,134 @@ from l1_analyzer.pytest_trace import (
 _SUREFIRE = re.compile(r"(Tests run: \d+[^\n]*)")
 
 
-_NO_MAVEN = "needs Maven (mvn) on PATH or a ./mvnw wrapper in the repo"
+class BuildSystem(TypedDict):
+    """Everything that differs between Maven and Gradle, as data.
+
+    The two used to be a pair of near-identical functions and a run of `== "gradle"` checks.
+    The analyzer called both: two functions that leave one shape behind once the words are
+    erased, and a bound declared in `JavaBuild` and then written out again at four call sites,
+    where the two can drift and only one is enforced. Each row carries the words a branch would
+    otherwise have pasted in.
+
+    `build_files` identifies the system, `wrapper` is the version the project pinned for
+    itself, `tool` is the machine's own copy, and `missing` is what to say when neither exists.
+    `arguments` go on the test command. `init_script` and `agent_from_environment` say how
+    JaCoCo's agent reaches the test JVM, which is the one thing about these two that is not
+    cosmetic. `exec_glob` is where the execution data lands, relative to the repository, or
+    None when the harness chose the path itself. `randomized` is what makes the suite run in a
+    random order for L1.20, or None where this harness has no way to ask for one."""
+    build_files: tuple[str, ...]
+    wrapper: str
+    tool: str
+    missing: str
+    arguments: tuple[str, ...]
+    init_script: bool
+    agent_from_environment: bool
+    exec_glob: str | None
+    randomized: tuple[str, ...] | None
+
+
+# Maven is read first: a project carrying both builds its releases with Maven and keeps Gradle
+# for something else, so the pom decides.
+_SYSTEMS: dict[str, BuildSystem] = {
+    "maven": {
+        "build_files": ("pom.xml",),
+        "wrapper": "mvnw",
+        "tool": "mvn",
+        "missing": "needs Maven (mvn) on PATH or a ./mvnw wrapper in the repo",
+        # jacoco.skip stops a project that ships the plugin from attaching a SECOND agent to
+        # the same JVM, which kills the test process: one agent per JVM, and it is ours, at the
+        # version this instrument names. Found on 2026-11-07 when the fixture project, which
+        # declares jacoco-maven-plugin itself, started reporting 0 of 4 branches and exit 1.
+        "arguments": ("-q", "-Djacoco.skip=true"),
+        "init_script": False,
+        "agent_from_environment": True,
+        "exec_glob": None,
+        # Surefire re-randomizes execution order per run, so no external plugin is needed.
+        "randomized": ("-Dsurefire.runOrder=random",),
+    },
+    "gradle": {
+        "build_files": ("build.gradle", "build.gradle.kts"),
+        "wrapper": "gradlew",
+        "tool": "gradle",
+        "missing": "needs Gradle (gradle) on PATH or a ./gradlew wrapper in the repo",
+        # --continue so one failing module does not stop the rest, and --no-daemon because a
+        # daemon left running by an earlier repository was started without the init script
+        # below and its forked test workers would inherit that build, not this one.
+        #
+        # The Kotlin property is about what survives the run. --no-daemon does not reach the
+        # Kotlin compile daemon, which the Kotlin Gradle plugin starts as a detached process
+        # holding a 2 GB heap and idling for 7200 seconds. Nine such JVMs were still alive on
+        # the research host on 2026-11-07, twenty minutes after their clones were deleted, and
+        # a process-group kill never reaches them because they detach on purpose. Compiling
+        # in-process keeps the compiler inside the build this harness started and therefore
+        # inside the group it can kill. A project with no Kotlin ignores the property.
+        "arguments": ("--no-daemon", "--continue", "-q",
+                      "-Pkotlin.compiler.execution.strategy=in-process"),
+        "init_script": True,
+        "agent_from_environment": False,
+        # Gradle 7 removed the `append` setting, so two Test tasks pointed at one path truncate
+        # each other. Every per-task file is collected instead.
+        "exec_glob": "build/jacoco/*.exec",
+        # L1.19 learned Gradle and L1.20 did not. Its randomization source is Surefire's own
+        # runOrder and its evidence is the XML Surefire writes, and Gradle produces neither.
+        "randomized": None,
+    },
+}
+
+_NO_BUILD = ("needs a Maven or Gradle build (no "
+             + ", ".join(name for row in _SYSTEMS.values() for name in row["build_files"])
+             + " found)")
+
+
+class JavaBuild(TypedDict):
+    """Which build system runs this project, the command that drives it, and how that system
+    behaves. The row is carried rather than looked up again, so nothing downstream has to know
+    the system's name to act on it."""
+    system: Literal["maven", "gradle"]
+    command: str
+    how: BuildSystem
 
 
 @boundary
-def _maven(repo: Path) -> str | None:
-    """The Maven command for this project: its own wrapper `./mvnw` (which pins the Maven
-    version) when present, else a system `mvn`. None when neither is available. This is what
-    makes the audit directory-insensitive: the wrapper in the target repo wins over whatever
-    Maven happens to be on PATH where the analyzer was launched."""
-    wrapper = repo / "mvnw"
+def _command(repo: Path, row: BuildSystem) -> str | None:
+    """The command that drives this build: the project's own wrapper when it ships one, else
+    the machine's copy. None when neither exists.
+
+    The wrapper wins because it pins the version the project was written against, which is what
+    makes the audit directory-insensitive. It matters more for Gradle than for Maven: a build
+    script written for Gradle 6 does not evaluate under Gradle 8."""
+    wrapper = repo / row["wrapper"]
     if wrapper.exists():
         return str(wrapper)
-    return shutil.which("mvn")
+    return shutil.which(row["tool"])
 
 
 @boundary
-def _unsupported_reason(repo: Path, maven: str | None) -> str | None:
-    """The specific, actionable reason this project cannot be measured by the Maven harness,
-    or None when it can. A Gradle project is named as not-yet-supported rather than silently
-    failing, and a project with no pom.xml at all is told what it needs.
+def _build(repo: Path) -> JavaBuild | str:
+    """The build this project uses, or the reason there is none to run.
 
-    The command it judges is passed in rather than looked up here. This function decides
-    that the repo HAS one, `_toolchain` then called `_maven` a second time to use it, and a
-    comment carried the promise that the two calls agreed. Two reads of the filesystem are
-    two answers, and the promise is false for any repo that changes between them. One read
-    now, at the caller, judged here."""
-    if not (repo / "pom.xml").exists():
-        if (repo / "build.gradle").exists() or (repo / "build.gradle.kts").exists():
-            return "Gradle Java projects not yet supported by this harness"
-        return "needs a Maven build (no pom.xml found)"
-    if maven is None:
-        return _NO_MAVEN
-    return None
+    Gradle is in this table at all because it used to be refused: fifteen of the thirty-seven
+    Java repositories that reported no coverage on 2026-11-05 were refused for being Gradle,
+    which measured our harness and not their tests.
+
+    One filesystem read, judged here. Returning the command and the reason as a pair let a
+    caller index a command that was None, and two separate reads of the filesystem are two
+    answers that can disagree."""
+    for system, row in _SYSTEMS.items():
+        if not any((repo / name).exists() for name in row["build_files"]):
+            continue
+        command = _command(repo, row)
+        if command is None:
+            return row["missing"]
+        # The literal is annotated because the table's keys are plain strings to the type
+        # checker, and `system` read out of it widens to str. The cast says what the table's
+        # own keys already are, and the test that walks every row holds it.
+        found: JavaBuild = {"system": cast('Literal["maven", "gradle"]', system),
+                            "command": command, "how": row}
+        return found
+    return _NO_BUILD
+
 
 
 @boundary
@@ -109,6 +213,65 @@ def _jdk(repo: Path, timeout_seconds: float, env: dict) -> str:
     return toolchain.named(probe.stderr, probe.returncode, unknown="an unknown JDK")
 
 
+# JaCoCo, supplied by this harness rather than asked of the target.
+#
+# The first attempt named the plugin goals on the Maven command line
+# (`org.jacoco:jacoco-maven-plugin:VERSION:prepare-agent test`), which works on a project that
+# leaves Surefire's `argLine` alone and silently measures nothing on a project that does not.
+# `prepare-agent` only sets the `argLine` PROPERTY, and a pom that writes `<argLine>` in its
+# Surefire configuration overrides the property, so the agent never attaches and no exec file
+# is written. google/guice does exactly that, and the run reported "no coverage" about a
+# project whose tests all passed. Proved on 2026-11-07 against a Maven project that sets
+# argLine the same way: plugin goals wrote no exec file, the agent below wrote one.
+#
+# So the agent is attached through JAVA_TOOL_OPTIONS, which every JVM reads at startup and no
+# build file can override, and the report is produced afterwards by JaCoCo's own command-line
+# tool against the compiled classes. Neither step asks the project's build to cooperate, which
+# is the whole point: waiting for a target to ship a coverage plugin measures which teams
+# configure coverage, not which decisions their tests reach.
+#
+# The version is pinned because an instrument whose version moves between repositories is not
+# one instrument. 0.8.16 is the release Maven Central listed on 2026-11-07, and every measured
+# result names it.
+_JACOCO_VERSION = "0.8.16"
+_JACOCO_JARS = {
+    "agent": f"org.jacoco.agent/{_JACOCO_VERSION}/org.jacoco.agent-{_JACOCO_VERSION}-runtime.jar",
+    "cli": f"org.jacoco.cli/{_JACOCO_VERSION}/org.jacoco.cli-{_JACOCO_VERSION}-nodeps.jar",
+}
+_CENTRAL = "https://repo1.maven.org/maven2/org/jacoco/"
+
+
+@boundary
+def _jacoco_jar(kind: Literal["agent", "cli"]) -> Path | str:
+    """The path to one of JaCoCo's two jars, fetched once into a cache, or the reason there is
+    none. The caller must handle the reason: a missing jar means no coverage for any Java
+    repository, and reporting that as a project's own failure would blame 75 projects for one
+    machine's missing download.
+
+    Maven Central publishes a .sha1 beside every artifact, and it is checked here. A pinned
+    version with an unverified download is still one instrument only as long as nothing in
+    between rewrites the bytes."""
+    tail = _JACOCO_JARS[kind]
+    cache = Path.home() / ".cache" / "l1_analyzer" / f"jacoco-{_JACOCO_VERSION}"
+    jar = cache / Path(tail).name
+    if jar.exists():
+        return jar
+    cache.mkdir(parents=True, exist_ok=True)
+    try:
+        with urllib.request.urlopen(_CENTRAL + tail, timeout=120) as response:
+            payload = response.read()
+        with urllib.request.urlopen(_CENTRAL + tail + ".sha1", timeout=60) as response:
+            want = response.read().decode().split()[0].strip()
+    except (OSError, urllib.error.URLError) as exc:
+        return f"JaCoCo {_JACOCO_VERSION} could not be fetched from Maven Central ({exc})"
+    got = hashlib.sha1(payload).hexdigest()
+    if got != want:
+        return (f"the JaCoCo {kind} jar downloaded from Maven Central does not match its "
+                f"published sha1 (got {got}, expected {want})")
+    jar.write_bytes(payload)
+    return jar
+
+
 def _branch_totals(xml_text: str) -> tuple[int, int]:
     """(covered, missed) branches from JaCoCo's report-level BRANCH counter - the grand total
     across every package, so there is no per-level double counting. (0, 0) when the report
@@ -128,15 +291,30 @@ def _branch_totals(xml_text: str) -> tuple[int, int]:
     return 0, 0
 
 
+@boundary
+def _production_classes(repo: Path) -> list[Path]:
+    """The directories holding the project's own compiled production classes, which is what
+    the report is computed over.
+
+    Each build system writes its own layout and both write one per module, so a fixed path
+    finds a fraction of a multi-module project. Maven compiles to `target/classes` and Gradle
+    to `build/classes/<language>/main`. Test classes are left out on purpose: a report that
+    counted the test code would credit the tests for covering themselves."""
+    maven = [p for p in repo.rglob("target/classes") if p.is_dir()]
+    gradle = [p for p in repo.rglob("build/classes/*/main") if p.is_dir()]
+    return sorted(set(maven) | set(gradle))
+
+
 def _coverage_verdict(branches: tuple[int, int] | None, returncode: int, jdk: str,
                       timeout_seconds: float) -> L1Result:
     """L1.19 from a finished build and what the coverage report carried. No I/O, so it can be
     asserted as a value.
 
-    `branches` is JaCoCo's (covered, missed) pair, or None when the build wrote no jacoco.xml
-    at all. Absence is a case here rather than a pair of zeroes because the two say different
-    things: no report means the plugin is not in the build, while a report of (0, 0) means the
-    plugin ran and found nothing to cover. Both are n/a, and each names its own reason.
+    `branches` is JaCoCo's (covered, missed) pair, or None when nothing was recorded at all.
+    Absence is a case here rather than a pair of zeroes because the two say different things:
+    nothing recorded means the suite never ran a line of the project's code, while a report of
+    (0, 0) means the agent ran and found nothing with a branch in it. Both are n/a, and each
+    names its own reason.
 
     The decision itself lives in pytest_trace, written once for every language whose tool
     hands back a covered-and-total pair. What stays here is Java's arithmetic, JaCoCo counts
@@ -145,17 +323,18 @@ def _coverage_verdict(branches: tuple[int, int] | None, returncode: int, jdk: st
     return coverage_verdict(
         covered=covered, total=total, returncode=returncode,
         timeout_seconds=timeout_seconds,
-        no_report="Java branch coverage needs the JaCoCo plugin in the build "
-                  "(jacoco.xml not produced)",
+        no_report=f"the suite executed none of this project's compiled classes under the "
+                  f"JaCoCo {_JACOCO_VERSION} agent, so it did not compile or ran no tests",
         nothing_to_cover="no enumerable decision branches found "
                          "(JaCoCo reported zero BRANCH counters)",
-        how="JaCoCo BRANCH counters", toolchain=jdk)
+        how=f"JaCoCo {_JACOCO_VERSION} BRANCH counters, agent attached by this harness",
+        toolchain=jdk)
 
 
 class JavaTools(TypedDict):
-    """A resolved Maven toolchain: the command to run, the environment that pins the JDK,
+    """A resolved Java toolchain: the build to run, the environment that pins the JDK,
     and the JDK's name with its provenance for the details line."""
-    maven: str
+    build: JavaBuild
     env: dict[str, str]
     jdk: str
 
@@ -187,38 +366,152 @@ def _toolchain(repo: Path, timeout_seconds: float) -> Refused | Resolved:
     that can drift: one indicator could learn a new one and the other keep running without
     it, and the panel would then report n/a for coverage and a number for determinism on a
     repo where neither could be measured."""
-    maven = _maven(repo)
-    reason = _unsupported_reason(repo, maven)
-    if reason is not None:
-        return {"ok": False, "refusal": _na(reason)}
-    if maven is None:
-        # Not reachable by argument: with a pom.xml the line above refuses a missing Maven,
-        # and without one it refuses the pom. Written as a branch rather than an assertion
-        # because the argument holds over today's `_unsupported_reason` and this file is the
-        # only place that knows it, so a rule added there would silently make it false.
-        return {"ok": False, "refusal": _na(_NO_MAVEN)}
+    build = _build(repo)
+    if isinstance(build, str):
+        return {"ok": False, "refusal": _na(build)}
     env, prov = _pin_jdk(repo, timeout_seconds)
     return {"ok": True,
-            "tools": {"maven": maven, "env": env,
+            "tools": {"build": build, "env": env,
                       "jdk": _jdk(repo, timeout_seconds, env) + prov}}
+
+# How the agent reaches the JVM that runs the tests, which is a different question in each
+# build system and the reason this file carries two mechanisms rather than one.
+#
+# Maven forks its test JVMs from Surefire, and JAVA_TOOL_OPTIONS reaches them: the JVM reads
+# that variable at startup and no pom can override it. Naming the plugin goals on the command
+# line does NOT work, because `prepare-agent` only sets the `argLine` property and a pom that
+# writes `<argLine>` in its Surefire configuration overrides the property. google/guice does
+# exactly that and was recorded as having no coverage while all its tests passed.
+#
+# Gradle does not pass JAVA_TOOL_OPTIONS down to its test workers. Measured on 2026-11-07
+# against mockito: the agent variable produced a 45-byte exec file and 10 of 3439 branches,
+# where the init script below produced 2772 of 3393. So Gradle gets the agent the way Gradle
+# delivers JVM arguments to workers, through its own jacoco plugin, applied from an init script
+# outside the project. The plugin sets the agent on every Test task, which is the only path
+# into a Gradle worker.
+#
+# Neither mechanism edits the project's build files, which is the point they share: waiting for
+# a target to ship a coverage plugin measures which teams configure coverage, not which
+# decisions their tests reach.
+_GRADLE_INIT = f"""
+allprojects {{ project ->
+    project.plugins.withId('java') {{
+        project.apply plugin: 'jacoco'
+        project.jacoco {{ toolVersion = '{_JACOCO_VERSION}' }}
+    }}
+}}
+"""
+
+
+@boundary
+def _read_if_written(path: Path) -> str | None:
+    """A file's text, or None when it is not there.
+
+    The absence is the answer, not an error: JaCoCo writes no report when the execution data
+    names no class it can find, and a reader of the result needs that told apart from a report
+    that said zero."""
+    try:
+        return path.read_text()
+    except OSError:
+        return None
+
+
+@boundary
+def _init_script(holder: Path) -> Path:
+    """The Gradle init script, written outside the repository.
+
+    Outside, because writing it into the clone would edit the code under audit, and the claim
+    this harness makes is that it measures the project as published."""
+    path = holder / "inject-jacoco.gradle"
+    path.write_text(_GRADLE_INIT)
+    return path
+
+def _test_command(build: JavaBuild, holder: Path) -> list[str]:
+    """The command that runs the project's own suite under the agent.
+
+    No coverage goal or task is named on it. Whether this build needs an init script to carry
+    JaCoCo, and what else goes on the line, comes from the row rather than from a branch on the
+    system's name."""
+    script = ["--init-script", str(_init_script(holder))] if build["how"]["init_script"] else []
+    return [build["command"], *build["how"]["arguments"], *script, "test"]
+
+
+def _agent_env(build: JavaBuild, agent: Path, data: Path) -> dict[str, str]:
+    """What the build process gets beyond the pinned JDK.
+
+    Only Maven, and the row says so. Maven forks its test JVMs from Surefire and they read
+    JAVA_TOOL_OPTIONS at startup, which no pom can override. Setting it for a Gradle build
+    attaches the agent to Gradle's own launcher and not to the workers that run the tests,
+    which reported 0.3 percent on a project whose real coverage is 83.9."""
+    if not build["how"]["agent_from_environment"]:
+        return {}
+    # append=true because Surefire forks one JVM per module and all of them write here.
+    return {"JAVA_TOOL_OPTIONS": f"-javaagent:{agent}=destfile={data},append=true"}
+
+
+@boundary
+def _exec_files(build: JavaBuild, repo: Path, data: Path) -> list[Path]:
+    """Every execution-data file the run produced, empty ones left out.
+
+    Where they land comes from the row. Maven writes the one file the agent was pointed at,
+    and Gradle's plugin writes one per Test task inside the project."""
+    pattern = build["how"]["exec_glob"]
+    if pattern is None:
+        return [data] if data.exists() and data.stat().st_size > 0 else []
+    return sorted(p for p in repo.rglob(pattern) if p.stat().st_size > 0)
+
+
+def _report_command(cli: Path, data: list[Path], classes: list[Path], out: Path) -> list[str]:
+    """JaCoCo's own command-line tool, rather than either build system's report task, so the
+    arithmetic behind every published number is the same code for every repository. It needs
+    the execution data and the compiled classes and nothing else.
+
+    Plain `java`, because the environment this runs under is the one `_pin_jdk` built: it puts
+    the resolved JDK's bin directory at the front of PATH, so this is the same JDK that ran the
+    suite rather than whichever java the analyzer's own shell would find."""
+    command = ["java", "-jar", str(cli), "report"] + [str(p) for p in data] + ["--xml", str(out)]
+    for directory in classes:
+        command += ["--classfiles", str(directory)]
+    return command
 
 
 def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override: str | None) -> L1Result:
-    """L1.19 for Java: branch coverage from JaCoCo (`mvn test jacoco:report`). Bands match the
-    spec: >90% Healthy, 60-90% Not Healthy, <60% Slop. `runtime_override` is accepted for a
-    uniform harness signature and ignored: the project's build selects the runtime."""
+    """L1.19 for Java: branch coverage from JaCoCo, which this harness attaches itself rather
+    than requiring the project to ship it, and reports with JaCoCo's own command-line tool.
+    Works on Maven and on Gradle. Bands match the spec: >90% Healthy, 60-90% Not Healthy, <60%
+    Slop. `runtime_override` is accepted for a uniform harness signature and ignored: the
+    project's build selects the runtime."""
     answer = _toolchain(repo, timeout_seconds)
     if answer["ok"] is False:
         return answer["refusal"]
     tools = answer["tools"]
-    maven, env, jdk = tools["maven"], tools["env"], tools["jdk"]
-    run = _run_untrusted([maven, "-q", "test", "jacoco:report"], cwd=repo, env=env, timeout_seconds=timeout_seconds)
-    report = repo / "target" / "site" / "jacoco" / "jacoco.xml"
-    if run.returncode == 124 or not report.exists():
+    build, jdk = tools["build"], tools["jdk"]
+    agent, cli = _jacoco_jar("agent"), _jacoco_jar("cli")
+    if isinstance(agent, str):
+        return _na(agent)
+    if isinstance(cli, str):
+        return _na(cli)
+    with tempfile.TemporaryDirectory() as name:
+        holder = Path(name)
+        data = holder / "jacoco.exec"
+        run = _run_untrusted(_test_command(build, holder), cwd=repo,
+                             env={**tools["env"], **_agent_env(build, agent, data)},
+                             timeout_seconds=timeout_seconds)
+        produced = [] if run.returncode == 124 else _exec_files(build, repo, data)
+        if not produced:
+            return _coverage_verdict(None, run.returncode, jdk, timeout_seconds)
+        classes = _production_classes(repo)
+        if not classes:
+            return _na("the build produced no compiled classes to report coverage over")
+        report = holder / "jacoco.xml"
+        _run_untrusted(_report_command(cli, produced, classes, report), cwd=repo,
+                       env=tools["env"], timeout_seconds=timeout_seconds)
+        xml_text = _read_if_written(report)
+    if xml_text is None:
         return _coverage_verdict(None, run.returncode, jdk, timeout_seconds)
     try:
-        branches = _branch_totals(report.read_text())
-    except (OSError, ET.ParseError):
+        branches = _branch_totals(xml_text)
+    except ET.ParseError:
         return _na("JaCoCo report was unreadable")
     return _coverage_verdict(branches, run.returncode, jdk, timeout_seconds)
 
@@ -268,9 +561,9 @@ def _surefire_evidence(repo: Path) -> str:
     """What Surefire recorded about the run that just finished, as the `Tests run:` line the
     readers above expect, or a sentence saying why there is no count.
 
-    Maven's console log used to be the source, and `-q` is on every command this module runs
-    for the same reason it is on the coverage command: to keep an untrusted project's build
-    chatter out of the result. But `-q` suppresses INFO, and Surefire's `Tests run:` summary
+    Not Maven's console log. `-q` is on every command this module runs for the same reason
+    it is on the coverage command: to keep an untrusted project's build chatter out of the
+    result. But `-q` suppresses INFO, and Surefire's `Tests run:` summary
     is an INFO line. So the console said nothing, `_ran_tests` read nothing as no tests, and
     EVERY Maven project on earth got "the suite did not run" from this harness. The fixture
     at hand ran one test, passed, and was reported as having executed none.
@@ -327,14 +620,21 @@ def test_determinism(repo: Path, runs: int, timeout_seconds: float, runtime_over
     if answer["ok"] is False:
         return answer["refusal"]
     tools = answer["tools"]
-    maven, env, jdk = tools["maven"], tools["env"], tools["jdk"]
+    build, env, jdk = tools["build"], tools["env"], tools["jdk"]
+    randomized = build["how"]["randomized"]
+    if randomized is None:
+        # Left to fall through, this would run the suite five times with the flag ignored,
+        # find no Surefire reports, and report "no tests ran" about a project whose tests ran
+        # five times. It says which part is missing instead.
+        return _na(f"test-order randomization is not implemented for {build['system']} in "
+                   "this harness (L1.20 reads Surefire's runOrder and the XML it writes)")
 
     def outcomes() -> Iterable[tuple[int, str]]:
         # Lazy, so the verdict's return on a timed-out or never-run seed stops the rest.
         for _ in range(runs):
             _clear_reports(repo)
             run = _run_untrusted(
-                [maven, "-q", "-Dsurefire.runOrder=random", "test"],
+                [build["command"], "-q", *randomized, "test"],
                 cwd=repo, env=env, timeout_seconds=timeout_seconds,
             )
             yield run.returncode, _surefire_evidence(repo)

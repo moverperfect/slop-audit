@@ -19,6 +19,8 @@ the not-run guard, the coverage-missing n/a and the per-seed failure reason are 
 below as values, with no stub anywhere in this file.
 """
 
+import pathlib
+
 import pytest
 from l1_analyzer import java_trace
 from l1_analyzer.boundary import boundary
@@ -95,11 +97,16 @@ def test_a_timed_out_build_is_named_rather_than_scored():
     assert "timed out" in r["details"]
 
 
-def test_a_build_that_wrote_no_jacoco_report_names_the_missing_plugin():
-    # No report means the coverage tool is not wired into the build, NOT that coverage is 0.
+def test_nothing_recorded_blames_the_suite_not_a_missing_plugin():
+    # Nothing recorded means the suite never ran a line of this project's code, NOT that
+    # coverage is 0, and no longer that the plugin is missing: this harness attaches the agent
+    # itself, so JaCoCo is present in every build it runs. The reason had to change with the
+    # mechanism, or a reader would read "needs the JaCoCo plugin" off a project that had it
+    # supplied and go configure something that was already configured.
     r = java_trace._coverage_verdict(None, 0, "j", 300.0)
     assert r["band"] == "n/a" and r["value"] == "n/a"
-    assert "JaCoCo" in r["details"] and "jacoco.xml not produced" in r["details"]
+    assert "JaCoCo" in r["details"] and "executed none of this project's compiled classes" in r["details"]
+    assert "needs the JaCoCo plugin" not in r["details"]
 
 
 def test_zero_enumerable_branches_is_absent_not_zero_percent():
@@ -111,20 +118,33 @@ def test_zero_enumerable_branches_is_absent_not_zero_percent():
 
 # --- the refusals that decide a project cannot be measured here ---------------------------
 
-def test_a_gradle_project_is_refused_by_name(tmp_path):
-    # The deleted suite stubbed _maven for this case. The stub was dead: the Gradle refusal
-    # is returned before _maven is ever called, which is why it needs no stub here either.
+def test_a_gradle_project_is_measured_rather_than_refused(tmp_path):
+    # It used to be refused by name, and fifteen of the thirty-seven Java repositories that
+    # reported no coverage on 2026-11-05 were refused for exactly this. The refusal measured
+    # our harness, not their tests.
     (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
-    assert java_trace._unsupported_reason(tmp_path, "mvn") == "Gradle Java projects not yet supported by this harness"
+    (tmp_path / "gradlew").write_text("#!/bin/sh\n")
+    assert java_trace._build(tmp_path)["system"] == "gradle"
 
 
-def test_a_kotlin_dsl_gradle_project_is_refused_by_the_same_name(tmp_path):
+def test_a_kotlin_dsl_gradle_project_is_measured_too(tmp_path):
     (tmp_path / "build.gradle.kts").write_text("plugins { java }\n")
-    assert java_trace._unsupported_reason(tmp_path, "mvn") == "Gradle Java projects not yet supported by this harness"
+    (tmp_path / "gradlew").write_text("#!/bin/sh\n")
+    assert java_trace._build(tmp_path)["system"] == "gradle"
 
 
 def test_a_project_with_no_build_file_at_all_is_told_what_it_needs(tmp_path):
-    assert java_trace._unsupported_reason(tmp_path, "mvn") == "needs a Maven build (no pom.xml found)"
+    reason = java_trace._build(tmp_path)
+    assert isinstance(reason, str) and "pom.xml" in reason and "build.gradle" in reason
+
+
+def test_only_maven_can_be_asked_for_a_random_test_order():
+    # L1.19 learned Gradle and L1.20 did not. The row says so, rather than a name comparison
+    # inside the indicator. Left to fall through, L1.20 would run the suite five times with
+    # Surefire's flag ignored, find no Surefire reports, and report "no tests ran" about a
+    # project whose tests ran five times.
+    assert java_trace._SYSTEMS["maven"]["randomized"] == ("-Dsurefire.runOrder=random",)
+    assert java_trace._SYSTEMS["gradle"]["randomized"] is None
 
 
 # --- the L1.20 verdict, extracted so the per-seed outcomes can be asserted -----------------
@@ -261,3 +281,95 @@ def test_the_previous_seeds_reports_are_deleted_before_the_next_run(tmp_path):
     java_trace._clear_reports(tmp_path)
     assert java_trace._reports(tmp_path) == []
     assert not java_trace._ran_tests(java_trace._surefire_evidence(tmp_path))
+
+
+
+def recorder(log, result):
+    """A stand-in for the subprocess runner that records the build invocations only.
+
+    `java -version` runs through the same runner to name the JDK, so a recorder that keeps
+    everything counts three invocations where the build ran twice."""
+    def run(cmd, cwd, env, timeout_seconds):
+        if cmd[0] != "java":
+            log.append(cmd)
+        return result()
+    return run
+
+# --- JaCoCo is supplied by the harness, not required of the target -------------------------
+
+def test_maven_gets_the_agent_from_the_environment():
+    # Naming the plugin goals on the Maven command line only sets the argLine PROPERTY, and a
+    # pom that writes <argLine> in its Surefire configuration overrides it, so the agent never
+    # attaches. google/guice does exactly that and was recorded as having no coverage while all
+    # its tests passed. JAVA_TOOL_OPTIONS is read by the JVM itself and no pom can override it.
+    build = {"system": "maven", "command": "mvn", "how": java_trace._SYSTEMS["maven"]}
+    env = java_trace._agent_env(build, pathlib.Path("/cache/agent.jar"),
+                                pathlib.Path("/tmp/jacoco.exec"))
+    assert env["JAVA_TOOL_OPTIONS"] == \
+        "-javaagent:/cache/agent.jar=destfile=/tmp/jacoco.exec,append=true"
+
+
+def test_gradle_does_not_get_the_agent_from_the_environment():
+    # Gradle does not pass JAVA_TOOL_OPTIONS to its test workers. Measured against mockito:
+    # the variable produced a 45-byte exec file and 10 of 3439 branches, where the init script
+    # produced 2884 of 3439. Setting it anyway would attach the agent to Gradle's own launcher.
+    build = {"system": "gradle", "command": "gradlew", "how": java_trace._SYSTEMS["gradle"]}
+    assert java_trace._agent_env(build, pathlib.Path("/cache/agent.jar"),
+                                 pathlib.Path("/tmp/jacoco.exec")) == {}
+
+
+def test_the_maven_command_carries_no_coverage_goal_and_skips_the_projects_own():
+    # A project that ships the plugin would attach a SECOND agent to the same JVM, which kills
+    # the test process: the fixture project reported 0 of 4 branches and exit 1 until
+    # jacoco.skip went on the line. One agent per JVM, and it is ours.
+    build = {"system": "maven", "command": "mvnw", "how": java_trace._SYSTEMS["maven"]}
+    command = java_trace._test_command(build, pathlib.Path("/holder"))
+    assert command == ["mvnw", "-q", "-Djacoco.skip=true", "test"]
+    assert not any("jacoco-maven-plugin" in part for part in command)
+
+
+def test_the_gradle_command_carries_the_init_script_from_outside_the_repository(tmp_path):
+    # Writing it inside the clone would edit the code under audit.
+    build = {"system": "gradle", "command": "gradlew", "how": java_trace._SYSTEMS["gradle"]}
+    command = java_trace._test_command(build, tmp_path)
+    assert "--no-daemon" in command and "--continue" in command and command[-1] == "test"
+    script = pathlib.Path(command[command.index("--init-script") + 1])
+    assert script.parent == tmp_path and script.exists()
+
+
+def test_the_init_script_applies_jacoco_at_the_pinned_version(tmp_path):
+    assert "apply plugin: 'jacoco'" in java_trace._GRADLE_INIT
+    assert f"toolVersion = '{java_trace._JACOCO_VERSION}'" in java_trace._GRADLE_INIT
+
+
+def test_gradles_per_task_exec_files_are_all_handed_to_the_report(tmp_path):
+    # Gradle 7 removed the `append` setting, so two Test tasks pointed at one path truncate
+    # each other. The CLI takes any number of exec files, so they are all handed over.
+    build = {"system": "gradle", "command": "gradlew", "how": java_trace._SYSTEMS["gradle"]}
+    for module in ("core", "extensions/proxy"):
+        directory = tmp_path / module / "build" / "jacoco"
+        directory.mkdir(parents=True)
+        (directory / "test.exec").write_bytes(b"data")
+    (tmp_path / "empty" / "build" / "jacoco").mkdir(parents=True)
+    (tmp_path / "empty" / "build" / "jacoco" / "test.exec").write_bytes(b"")
+    found = java_trace._exec_files(build, tmp_path, tmp_path / "unused.exec")
+    assert len(found) == 2, "an empty exec file is not execution data"
+
+
+def test_mavens_single_exec_file_is_the_one_the_agent_was_pointed_at(tmp_path):
+    build = {"system": "maven", "command": "mvn", "how": java_trace._SYSTEMS["maven"]}
+    data = tmp_path / "jacoco.exec"
+    assert java_trace._exec_files(build, tmp_path, data) == []
+    data.write_bytes(b"data")
+    assert java_trace._exec_files(build, tmp_path, data) == [data]
+
+
+def test_production_classes_are_found_for_both_builds_and_tests_left_out(tmp_path):
+    # A report that counted the test code would credit the tests for covering themselves.
+    for path in ("core/target/classes", "core/target/test-classes",
+                 "lib/build/classes/java/main", "lib/build/classes/java/test",
+                 "lib/build/classes/kotlin/main"):
+        (tmp_path / path).mkdir(parents=True)
+    found = {str(p.relative_to(tmp_path)) for p in java_trace._production_classes(tmp_path)}
+    assert found == {"core/target/classes", "lib/build/classes/java/main",
+                     "lib/build/classes/kotlin/main"}

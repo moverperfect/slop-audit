@@ -488,6 +488,11 @@ _JAVA_POM = '''
       </dependencies>
       <build><plugins>
         <plugin>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.2.5</version>
+          <configuration><argLine>-Dfixture.flag=OFF</argLine></configuration>
+        </plugin>
+        <plugin>
           <groupId>org.jacoco</groupId>
           <artifactId>jacoco-maven-plugin</artifactId>
           <version>0.8.12</version>
@@ -503,7 +508,17 @@ _JAVA_POM = '''
 
 @pytest.fixture(scope="module")
 def java_project(tmp_path_factory) -> pathlib.Path:
-    """Four branches, a test reaching two, and JaCoCo in the build to count them."""
+    """Four branches and a test reaching two, in a pom built to defeat the harness two ways.
+
+    It writes its own `<argLine>` in the Surefire configuration, which overrides the property
+    `jacoco:prepare-agent` sets, so naming the plugin goals on the command line measures
+    nothing: google/guice does exactly this and was recorded as having no coverage while all
+    its tests passed. It also declares the JaCoCo plugin itself, which attaches a second agent
+    to a JVM that already has ours and kills the test process; this fixture reported 0 of 4
+    branches and exit 1 until `-Djacoco.skip=true` went on the line.
+
+    So the plugin and the argLine stay here on purpose. The harness supplies its own agent
+    through the environment, which no pom can override, and measures this project anyway."""
     return _write(tmp_path_factory.mktemp("java"), {
         "pom.xml": _JAVA_POM,
         "src/main/java/band/Band.java": '''
@@ -532,7 +547,7 @@ def java_project(tmp_path_factory) -> pathlib.Path:
 
 @pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
 def test_java_coverage_is_read_from_a_real_jacoco_report(java_project):
-    """Build, run the suite under the JaCoCo agent, read the BRANCH counters it wrote."""
+    """Build, run the suite under the agent this harness attached, read the BRANCH counters."""
     from l1_analyzer import java_trace
 
     result = java_trace.decision_space_coverage(java_project, 900.0, None)
@@ -579,15 +594,65 @@ def test_java_determinism_refuses_a_module_with_no_tests(tmp_path):
     assert "did not run" in result["details"]
 
 
-def test_java_refuses_a_gradle_project(tmp_path):
-    """Named as not yet supported rather than measured at zero. No toolchain needed, so this
-    one runs everywhere and the Maven tests above are what get skipped."""
+@pytest.mark.skipif(shutil.which("gradle") is None, reason="Gradle is not on PATH")
+def test_gradle_coverage_is_measured_through_the_injected_init_script(tmp_path):
+    """A Gradle project that ships no coverage plugin, measured anyway.
+
+    Fifteen of the thirty-seven Java repositories that reported no coverage on 2026-11-05 were
+    refused here for being Gradle, which measured our harness and not their tests. Gradle does
+    not pass JAVA_TOOL_OPTIONS to its test workers, so the agent arrives through its own jacoco
+    plugin, applied from an init script written outside the clone."""
     from l1_analyzer import java_trace
 
-    (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
+    _write(tmp_path, {
+        "settings.gradle": "rootProject.name = 'band'\n",
+        "build.gradle": '''
+            plugins { id 'java' }
+            repositories { mavenCentral() }
+            dependencies {
+                testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+                // Gradle 9 stopped putting the launcher on the test runtime classpath for
+                // you, and without it the test JVM fails to start at all.
+                testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+            }
+            test { useJUnitPlatform() }
+        ''',
+        "src/main/java/band/Band.java": '''
+            package band;
+
+            public final class Band {
+                public static String classify(int n) {
+                    if (n < 0) { return "neg"; }
+                    if (n == 0) { return "zero"; }
+                    return "pos";
+                }
+            }
+        ''',
+        "src/test/java/band/BandTest.java": '''
+            package band;
+
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            import org.junit.jupiter.api.Test;
+
+            class BandTest {
+                @Test void positive() { assertEquals("pos", Band.classify(3)); }
+            }
+        ''',
+    })
+    result = java_trace.decision_space_coverage(tmp_path, 900.0, None)
+    assert result["band"] != "n/a", result["details"]
+    assert result["value"] == 50.0, result["details"]
+
+
+def test_java_refuses_a_directory_with_no_build_file(tmp_path):
+    """Named rather than measured at zero. No toolchain needed, so this one runs everywhere
+    and the Maven and Gradle tests above are what get skipped."""
+    from l1_analyzer import java_trace
+
+    (tmp_path / "src").mkdir()
     result = java_trace.decision_space_coverage(tmp_path, 120.0, None)
     assert result["band"] == "n/a"
-    assert "Gradle" in result["details"]
+    assert "pom.xml" in result["details"] and "build.gradle" in result["details"]
 
 
 # --------------------------------------------------------------------------
