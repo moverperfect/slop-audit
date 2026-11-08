@@ -75,14 +75,14 @@ Feature: mutable_state — L1.18, the share of functions that reference unbounde
   Scenario: repo_class_types collects the classes one repository declares, by name
     Given the parsed files of a repository and the language configuration
     When repo_class_types walks every file for the language's class declaration types
-    Then it returns a mapping from each declared name to its declaration, which is what lets a field's type be decided by reading the class rather than guessed from the name
+    Then it returns a mapping from each declared name to every declaration of that name, which is what lets a field's type be decided by reading the class rather than guessed from the name
     And a nested class is collected too, since a field may name one
-    But a name two files both declare keeps one declaration, because L1.18 matches a field by bare name and could not tell which of two same-named classes a field meant even if both were kept
+    But a name two files both declare keeps both declarations and changes if either does, because keeping whichever one the file walk reached first made junit4's reading depend on directory order and made the Python and Rust readers disagree about 20 of its 1542 functions
 
   Scenario: class_fields reads what each declared class holds, once
     Given the parsed files of a repository and the language configuration
-    When class_fields reduces every field of every declared class to the facts that decide it
-    Then it returns those facts per class name, and the parse tree is not read again after this
+    When class_fields reduces every field of every declaration of every declared name to the facts that decide it
+    Then it returns those facts per declared name, with every declaration of one name contributing its fields, and the parse tree is not read again after this
     But the walk happens here rather than inside the closure below, because walking it once per class per pass cost 21.8 seconds on prestodb/presto and recomputed the same field list every time the set grew
 
   Scenario: _field_fact reduces one field declaration to the three facts that decide it

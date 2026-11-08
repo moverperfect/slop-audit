@@ -14,6 +14,7 @@ that is the same static half on both. Usage:
 from __future__ import annotations
 
 import json
+import string
 import subprocess
 import sys
 from pathlib import Path
@@ -143,11 +144,23 @@ def compare_panels(reference: dict[str, Reading], ported: dict[str, Reading], *,
     if "absolute_paths" in reference and "abs-paths" in ported:
         reference["abs-paths"] = reference.pop("absolute_paths")
 
-    def order(code: str) -> float:
-        # L1.18b sorts between 18 and 19; the additive checks sort last.
+    def order(code: str) -> tuple[float, str]:
+        """Panel order: L1.n, then any lettered variant of n, then the additive checks.
+
+        The suffix used to be read by replacing "b" with ".5", which put L1.18b between 18
+        and 19 and raised ValueError on the next letter anybody added. L1.18p arrived with
+        the promiscuous-mutation reader on 2026-11-08 and this harness stopped running at
+        all, which matters more than the ordering did: a differ nobody can run reports no
+        disagreement, and the crate's claim of twenty-five indicators validated equal rested
+        on it.
+        """
         if not code.startswith("L1."):
-            return 99.0
-        return float(code[3:].replace("b", ".5"))
+            return (99.0, code)
+        tail = code[3:]
+        digits = tail.rstrip(string.ascii_letters)
+        if not digits:
+            return (99.0, code)
+        return (float(digits), tail[len(digits):])
 
     # The binary now emits a row for every canonical indicator, and says "not measured"
     # for the ones it does not compute. Those carry no value to compare, so they are

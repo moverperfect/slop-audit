@@ -211,8 +211,9 @@ def _declared_modifiers(field: Node) -> set[str]:
     return words
 
 
-# A class declaration, by the bare name a field's type can mention.
-RepoTypes = dict[str, Node]
+# The class declarations a bare name a field's type mentions could mean. Several, because a
+# repository may declare one name twice and a bare name cannot say which was meant.
+RepoTypes = dict[str, tuple[Node, ...]]
 
 
 class FieldFact(TypedDict):
@@ -240,22 +241,33 @@ class RepoClasses(TypedDict):
 
 
 def repo_class_types(roots: list[tuple[Node, str]], cfg: LangCfg) -> RepoTypes:
-    """The classes one repository declares, by name.
+    """The classes one repository declares, by name, ALL of them under each name.
 
-    Two files declaring one name keep one declaration, and that is a real limit rather than
-    a tidy-up. L1.18 matches a field reference by bare name, so it could not tell which of
-    two same-named classes a field meant even if both were kept."""
-    found: RepoTypes = {}
+    Keeping one declaration per name was the first draft, and it decided which one by
+    whichever file the walk reached first. junit4 declares `TestClass` twice and
+    `ComparisonCompactor` twice, one of each holding a field anybody can write, so the
+    answer for a field of that type depended on the order a directory listing came back
+    in: the Python and Rust readers walked the 219 files differently and disagreed about
+    20 of junit4's 1542 functions.
+
+    So both are kept, and `_fact_can_change` is asked about every field of every one.
+    L1.18 matches a field reference by bare name and cannot tell which class was meant,
+    and when it cannot tell, it counts. That is the same answer this reader gives a type
+    it cannot open at all, and it does not depend on the order anybody read the files."""
+    found: dict[str, list[Node]] = {}
     for root, _rel in roots:
         for node in _deep_nodes(root, cfg["class_decl_types"]):
             named = node.child_by_field_name("name")
             if named is not None:
-                found.setdefault(_text(named), node)
-    return found
+                found.setdefault(_text(named), []).append(node)
+    return {name: tuple(nodes) for name, nodes in found.items()}
 
 
 def class_fields(roots: list[tuple[Node, str]], cfg: LangCfg) -> dict[str, tuple[FieldFact, ...]]:
-    """What each declared class holds, read off the tree once.
+    """What each declared name holds, read off the tree once.
+
+    Every declaration under one name contributes its fields, so a name two files declare
+    carries both lists and changes if either of them does.
 
     The parse tree is walked here and nowhere after. An earlier draft walked it inside the
     closure instead, once per class per pass, which cost 21.8 seconds on prestodb/presto
@@ -263,8 +275,9 @@ def class_fields(roots: list[tuple[Node, str]], cfg: LangCfg) -> dict[str, tuple
     the deciding is what removes that, and it leaves the decision a function of plain data
     that a test can state without a parser."""
     return {name: tuple(_field_fact(field, cfg)
+                        for node in nodes
                         for field in _deep_nodes(node, cfg["field_decl_types"]))
-            for name, node in repo_class_types(roots, cfg).items()}
+            for name, nodes in repo_class_types(roots, cfg).items()}
 
 
 def _field_fact(field: Node, cfg: LangCfg) -> FieldFact:

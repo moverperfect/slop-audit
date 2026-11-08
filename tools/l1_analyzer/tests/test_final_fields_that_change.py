@@ -408,3 +408,57 @@ class Holder {
 }
 '''
     assert "Link" in _names(src, "csharp")
+
+
+# ---------------------------------------------------------------------------
+# A name two files declare. Keeping one declaration made the answer depend on the
+# order the files were walked in, which is how the Python and Rust readers came to
+# disagree about 20 of junit4's 1542 functions on 2026-11-08.
+# ---------------------------------------------------------------------------
+
+_CALM_HOLDER = {
+    "java": 'class Holder { private final String name = "x"; }\n',
+    "csharp": 'class Holder { readonly string name = "x"; }\n',
+}
+_BUSY_HOLDER = {
+    "java": "class Holder { private int n; }\n",
+    "csharp": "class Holder { int n; }\n",
+}
+_HOLDER_USER = {
+    "java": "class User { private final Holder held; }\n",
+    "csharp": "class User { readonly Holder held; }\n",
+}
+
+
+@pytest.mark.parametrize("lang", ["java", "csharp"])
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_a_name_two_files_declare_counts_if_either_declaration_changes(lang, order):
+    """junit4 declares TestClass twice and ComparisonCompactor twice, one of each holding a
+    field anybody can write. A bare type cannot say which was meant, so both are read and
+    the field counts, whichever order the files arrive in."""
+    cfg = LANG_CFG[lang]
+    holders = [_CALM_HOLDER[lang], _BUSY_HOLDER[lang]]
+    sources = [holders[order[0]], holders[order[1]], _HOLDER_USER[lang]]
+    roots = [(_get_parser(lang).parse(src.encode()).root_node, f"f{i}")
+             for i, src in enumerate(sources)]
+    classes = repo_classes(roots, cfg)
+    assert "Holder" in classes["changing"]
+    found = set()
+    for root, _rel in roots:
+        found |= _find_module_mutable_names(root, cfg, classes)
+    assert "held" in found, found
+
+
+@pytest.mark.parametrize("lang", ["java", "csharp"])
+def test_one_declaration_of_a_name_still_decides_on_its_own(lang):
+    """The negative control: a name declared once and holding nothing that changes stays
+    out, so the union above is not simply counting every repeated name."""
+    cfg = LANG_CFG[lang]
+    roots = [(_get_parser(lang).parse(src.encode()).root_node, f"f{i}")
+             for i, src in enumerate([_CALM_HOLDER[lang], _HOLDER_USER[lang]])]
+    classes = repo_classes(roots, cfg)
+    assert "Holder" not in classes["changing"]
+    found = set()
+    for root, _rel in roots:
+        found |= _find_module_mutable_names(root, cfg, classes)
+    assert "held" not in found, found

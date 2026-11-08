@@ -75,6 +75,21 @@ NOTES: dict[str, str] = {
     "function_types": "The node types L1.18 counts as a function.",
     "immutable_modifiers":
         "The modifier words that make a declared field unrebindable: final, readonly, const.",
+    "immutable_types":
+        "The types a reader may treat as settled once a constructor has run. `final` and\n"
+        "`readonly` fix a REFERENCE and say nothing about the object the reference reaches, so\n"
+        "the keyword alone cannot clear a field: `private final Connection connection` is a\n"
+        "fixed name for an object that changes under it. L1.18 therefore reads the declared\n"
+        "type as well, and clears the field only where the type is on this list or names a\n"
+        "class in the same tree that this list can settle all the way down.\n"
+        "\n"
+        "Deliberately short, and library types are on it only where the library publishes the\n"
+        "guarantee. A type absent from here and absent from the tree is COUNTED: the analyzer\n"
+        "cannot open that class, so it cannot show the reference is fixed, and counting is the\n"
+        "answer that does not claim what it has not read.",
+    "class_decl_types":
+        "Where a class declaration sits, so a field's declared type can be decided by reading\n"
+        "the class rather than guessed from the name.",
     "instance_field_types":
         "Node types that ARE a reach into instance state on their own, with no receiver to\n"
         "read: Ruby's instance variable and global variable.",
@@ -107,17 +122,7 @@ NOTES: dict[str, str] = {
 # declares has to be here or in NOTES, and `subscribed_keys` stops the generator by name over
 # a key in neither. `language` never reaches this list: it is a compiled grammar object and
 # `reference_cfg` drops it at the boundary, where its docstring says so.
-UNREAD: dict[str, str] = {
-    "immutable_types":
-        "Awaiting the Rust port of the final-field rule, slop-audit-il9. The Python reader "
-        "follows a field marked final, readonly or const to its declared type and counts the "
-        "field unless that type settles what the field holds; this port still clears the "
-        "field on the keyword, which reads redis/jedis at 12.0 per cent against 48.7.",
-    "class_decl_types":
-        "The same port, slop-audit-il9. Where a class declaration sits, so a field's declared "
-        "type can be decided by reading the class the same tree declares rather than guessed "
-        "from the name.",
-}
+UNREAD: dict[str, str] = {}
 
 
 @boundary
