@@ -65,11 +65,71 @@ Feature: mutable_state — L1.18, the share of functions that reference unbounde
 
   # The C# configuration lists field declarations only, so an auto-property, which holds state as surely as a field does, is invisible here.
   Scenario: _module_mutables_class_fields treats a non-final field as the state of a Java or C# file
-    Given a parsed Java or C# file and its language configuration
+    Given a parsed Java or C# file, its language configuration, and the classes the repository declares
     When _module_mutables_class_fields walks to any depth for field declarations only and reads each one's declared modifiers
     Then it returns the names of the fields not declared immutable, taken from the declarators so one declaration of several slots yields several names
+    And a field the source does declare immutable is returned as well where the type it names can still change, because final fixes the reference and says nothing about the object the reference reaches
     And mutability is read from the keyword the source already carries, never guessed from the name's casing
     But the walk never covers the wider assignment vocabulary, which is what keeps method locals out
+
+  Scenario: repo_class_types collects the classes one repository declares, by name
+    Given the parsed files of a repository and the language configuration
+    When repo_class_types walks every file for the language's class declaration types
+    Then it returns a mapping from each declared name to its declaration, which is what lets a field's type be decided by reading the class rather than guessed from the name
+    And a nested class is collected too, since a field may name one
+    But a name two files both declare keeps one declaration, because L1.18 matches a field by bare name and could not tell which of two same-named classes a field meant even if both were kept
+
+  Scenario: class_fields reads what each declared class holds, once
+    Given the parsed files of a repository and the language configuration
+    When class_fields reduces every field of every declared class to the facts that decide it
+    Then it returns those facts per class name, and the parse tree is not read again after this
+    But the walk happens here rather than inside the closure below, because walking it once per class per pass cost 21.8 seconds on prestodb/presto and recomputed the same field list every time the set grew
+
+  Scenario: _field_fact reduces one field declaration to the three facts that decide it
+    Given one field or property declaration and the language configuration
+    When _field_fact reads whether the source fixes the reference, the bare type it names, and whether that type is an array
+    Then it returns those three as data, so the decision needs no node and a test can state the rule without a parser
+    But a declaration whose grammar recorded no type names the empty string, which is read as a type nobody read rather than as no type at all
+
+  Scenario: changing_names closes the set of declared classes holding something that can change
+    Given the facts for every declared class and the language's immutable types
+    When changing_names repeats a pass over those facts until a pass adds no name
+    Then a class holding a field the source leaves mutable goes in on the first pass, and a class whose fields are all fixed goes in when one of them names something already known to change
+    And every holder above a mutable field ends in the set however long the chain, because each pass can only add names and the passes stop only when one adds nothing
+    And it needs no depth limit and no visited set, since the names are finite and the set only grows
+    But two classes holding each other end outside it, which is right, because neither holds anything that changes
+
+  Scenario: _fact_can_change decides whether the thing one field reaches can change after construction
+    Given one field's facts, the classes the repository declares, the ones already known to change, and the language's immutable types
+    When _fact_can_change reads the three facts against those three sets
+    Then a field the source leaves mutable, an array whatever it holds, a type the grammar never recorded, and a class already known to change all answer yes
+    And a type on the language's immutable list answers no, and so does a class the tree declares that nothing has put in the changing set, which is how a chain of immutable holders stays immutable
+    But a type the tree does not declare and the language does not settle answers yes, because the analyzer cannot open that class and a reference it cannot read is not a reference it has shown to be fixed
+
+  Scenario: repo_classes names the two sets a field marked final is decided against
+    Given the parsed files of a repository and the language configuration
+    When repo_classes reads the fields once and closes the changing set over them
+    Then it returns the declared names and the changing names together, settled before any file is scored
+    But it is asked once per repository rather than once per file, because a field marked final is decided by reading the class its type names and that class is rarely in the same file
+
+  Scenario: _reference_is_fixed asks whether the source fixes which thing a field names
+    Given one field or property declaration and the language configuration
+    When _reference_is_fixed reads the declared modifiers and, failing those, whether the declaration can be assigned after the object exists
+    Then a field carrying final, readonly or const answers yes, and so does a C# property with no setter, which says the same thing in the other spelling the language offers
+    But answering yes settles the reference and says nothing about what the reference reaches, which is why every caller asks about the declared type next
+
+  Scenario: _declared_type_node finds the node carrying a declaration's type in either grammar
+    Given one field or property declaration from Java or C#
+    When _declared_type_node asks the declaration for its type and, failing that, asks each child for one
+    Then it returns the node holding the declared type, reading the grammar that puts the type on the declaration and the grammar that puts it one level down on a variable declaration
+    But a declaration whose grammar records no type at all comes back empty, and the caller then counts the field rather than clearing it
+
+  Scenario: _bare_type_name reads a declared type's own name
+    Given the node carrying a declared type
+    When _bare_type_name drops the type arguments, the package and a trailing question mark
+    Then a fully qualified generic reads as its short container name, because a list of immutable orders is still a list that accepts add and clear
+    And dropping the package is what matches a qualified name against a class the repository declares under its short name
+    But dropping the question mark is what stops a nullable primitive reading as state, since the grammar wraps a nullable in its own node and the text arrives one character off the immutable list
 
   Scenario: _is_settable asks whether a declaration can be assigned after the object exists
     Given a field or property declaration from a parsed class body

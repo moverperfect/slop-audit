@@ -1,7 +1,7 @@
 """The per-language tree-sitter vocabulary the indicators read.
 
 Data, not code. It moved out of indicators.py when that file crossed the god-file
-threshold this package gates on, which it had been sitting one line under: a
+threshold this package gates on, and a module sitting one line under it is a problem: a
 thousand-line file at 999 is a god-file waiting for the next commit. Separating the data
 from the code is the standard answer, and it is the one this project gives other people.
 
@@ -31,7 +31,7 @@ from tree_sitter import Language
 class LangCfg(TypedDict, total=False):
     """Per-language tree-sitter config for L1.12-L1.20. total=False: each language
     fills the subset it needs. Typing this replaces the dict[str, Any] the cfg params
-    used to be, so a config-key typo is a type error, not a silent KeyError."""
+    would give, so a config-key typo is a type error and not a silent KeyError."""
     language: Language
     extensions: tuple[str, ...]
     # Callables that BUILD A TYPE rather than a value. `Panel = TypedDict("Panel", {...})`
@@ -69,6 +69,21 @@ class LangCfg(TypedDict, total=False):
     const_keywords: tuple[str, ...]
     field_decl_types: tuple[str, ...]
     immutable_modifiers: frozenset[str]
+    # The types a reader may treat as settled once a constructor has run. `final` and
+    # `readonly` fix a REFERENCE and say nothing about the object the reference reaches, so
+    # the keyword alone cannot clear a field: `private final Connection connection` is a
+    # fixed name for an object that changes under it. L1.18 therefore reads the declared
+    # type as well, and clears the field only where the type is on this list or names a
+    # class in the same tree that this list can settle all the way down.
+    #
+    # Deliberately short, and library types are on it only where the library publishes the
+    # guarantee. A type absent from here and absent from the tree is COUNTED: the analyzer
+    # cannot open that class, so it cannot show the reference is fixed, and counting is the
+    # answer that does not claim what it has not read.
+    immutable_types: frozenset[str]
+    # Where a class declaration sits, so a field's declared type can be decided by reading
+    # the class rather than guessed from the name.
+    class_decl_types: tuple[str, ...]
     instance_field_types: tuple[str, ...]
     raw_mut_patterns: tuple[str, ...]
 
@@ -101,6 +116,9 @@ LANG_CFG: dict[str, LangCfg] = {
         # Class fields are not how module state is spelled here.
         "field_decl_types": (),
         "immutable_modifiers": frozenset(),
+        # No field scan reads a declared type here, so neither list is used.
+        "immutable_types": frozenset(),
+        "class_decl_types": (),
         # No instance- or global-variable sigil in this grammar.
         "instance_field_types": (),
         # No text-level mutability marker to look for.
@@ -141,6 +159,9 @@ LANG_CFG: dict[str, LangCfg] = {
         # Class fields are not how module state is spelled here.
         "field_decl_types": (),
         "immutable_modifiers": frozenset(),
+        # No field scan reads a declared type here, so neither list is used.
+        "immutable_types": frozenset(),
+        "class_decl_types": (),
         # No instance- or global-variable sigil in this grammar.
         "instance_field_types": (),
     },
@@ -160,7 +181,7 @@ LANG_CFG: dict[str, LangCfg] = {
         "member_op": "->",
         "receiver_scan": "c_pointer_params",
         "module_scan": "c_declarations",
-        # C's only immutability keyword. It used to inherit a shared default carrying
+        # C's only immutability keyword. Inheriting a shared default would carry
         # `let `, `val ` and `readonly `, none of which are C.
         "const_keywords": ("const ",),
         # No annotation can suppress a type check in this language.
@@ -169,6 +190,9 @@ LANG_CFG: dict[str, LangCfg] = {
         # Class fields are not how module state is spelled here.
         "field_decl_types": (),
         "immutable_modifiers": frozenset(),
+        # No field scan reads a declared type here, so neither list is used.
+        "immutable_types": frozenset(),
+        "class_decl_types": (),
         # No instance- or global-variable sigil in this grammar.
         "instance_field_types": (),
         # No text-level mutability marker to look for.
@@ -200,6 +224,20 @@ LANG_CFG: dict[str, LangCfg] = {
         "module_scan": "class_fields",
         "field_decl_types": ("field_declaration",),
         "immutable_modifiers": frozenset({"final"}),
+        # Primitives, the boxed numbers, and the library types whose own documentation
+        # states they cannot change. `String` is on it because the language guarantees it.
+        # `Object` is NOT, and neither is any collection interface: a field declared
+        # `Object` or `List` is a fixed name for something that changes.
+        "immutable_types": frozenset({
+            "boolean", "byte", "char", "short", "int", "long", "float", "double", "void",
+            "Boolean", "Byte", "Character", "Short", "Integer", "Long", "Float", "Double",
+            "String", "BigDecimal", "BigInteger", "UUID", "Instant", "Duration", "Class",
+            "LocalDate", "LocalTime", "LocalDateTime", "ZonedDateTime", "OffsetDateTime",
+            "Pattern", "Path", "URI", "Locale", "Charset",
+        }),
+        # A record and an enum hold fields like a class does and a field may name either.
+        "class_decl_types": ("class_declaration", "interface_declaration",
+                             "record_declaration", "enum_declaration"),
         # No keyword makes a module binding immutable here.
         "const_keywords": (),
         # No instance- or global-variable sigil in this grammar.
@@ -230,6 +268,19 @@ LANG_CFG: dict[str, LangCfg] = {
         # as both existed; the census carried a comment saying so.
         "field_decl_types": ("field_declaration", "property_declaration"),
         "immutable_modifiers": frozenset({"readonly", "const"}),
+        # The predefined types, plus the framework types documented as immutable.
+        # `object` and `dynamic` are absent for the same reason as Java's `Object`.
+        "immutable_types": frozenset({
+            "bool", "byte", "sbyte", "char", "short", "ushort", "int", "uint", "long",
+            "ulong", "float", "double", "decimal", "string", "void", "nint", "nuint",
+            "Boolean", "Byte", "Char", "Int16", "Int32", "Int64", "UInt16", "UInt32",
+            "UInt64", "Single", "Double", "Decimal", "String", "Guid", "DateTime",
+            "DateTimeOffset", "TimeSpan", "DateOnly", "TimeOnly", "Uri", "Type", "Regex",
+        }),
+        # A struct holds fields like a class does and a field may name one.
+        "class_decl_types": ("class_declaration", "struct_declaration",
+                             "interface_declaration", "record_declaration",
+                             "record_struct_declaration", "enum_declaration"),
         # No annotation can suppress a type check in this language.
         "annotation_escape_names": (),
         "annotation_escape_nodes": (),
@@ -264,6 +315,9 @@ LANG_CFG: dict[str, LangCfg] = {
         # Class fields are not how module state is spelled here.
         "field_decl_types": (),
         "immutable_modifiers": frozenset(),
+        # No field scan reads a declared type here, so neither list is used.
+        "immutable_types": frozenset(),
+        "class_decl_types": (),
         # No instance- or global-variable sigil in this grammar.
         "instance_field_types": (),
         # No text-level mutability marker to look for.
@@ -289,7 +343,7 @@ LANG_CFG: dict[str, LangCfg] = {
         "receiver_scan": "fixed",
         "module_scan": "text",
         # Ruby has no immutability keyword: a constant is spelled in capitals, which
-        # the scan already honours. The empty tuple says so; it used to inherit a
+        # the scan already honours. The empty tuple says so; inheriting a
         # default whose words (`let `, `val `, `final `) are not Ruby at all.
         "const_keywords": (),
         # No annotation can suppress a type check in this language.
@@ -298,6 +352,9 @@ LANG_CFG: dict[str, LangCfg] = {
         # Class fields are not how module state is spelled here.
         "field_decl_types": (),
         "immutable_modifiers": frozenset(),
+        # No field scan reads a declared type here, so neither list is used.
+        "immutable_types": frozenset(),
+        "class_decl_types": (),
         # No text-level mutability marker to look for.
         "raw_mut_patterns": (),
     },
@@ -325,6 +382,9 @@ LANG_CFG: dict[str, LangCfg] = {
         # Class fields are not how module state is spelled here.
         "field_decl_types": (),
         "immutable_modifiers": frozenset(),
+        # No field scan reads a declared type here, so neither list is used.
+        "immutable_types": frozenset(),
+        "class_decl_types": (),
         # No instance- or global-variable sigil in this grammar.
         "instance_field_types": (),
         # No text-level mutability marker to look for.

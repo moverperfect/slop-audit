@@ -16,7 +16,8 @@ from l1_analyzer.indicators import (
 
 def _names(src: str) -> set[str]:
     root = _get_parser("python").parse(src.encode()).root_node
-    return _find_module_mutable_names(root, LANG_CFG["python"])
+    # Python decides no field by its declared type, so the class sets are empty here.
+    return _find_module_mutable_names(root, LANG_CFG["python"], {"declared": frozenset(), "changing": frozenset()})
 
 
 def test_defect1_binds_the_name_not_the_annotation_tail():
@@ -119,7 +120,7 @@ def _c_module_names(src: str) -> set[str]:
     from l1_analyzer.indicators import LANG_CFG, _get_parser
     from l1_analyzer.mutable_state import _find_module_mutable_names
     root = _get_parser("c").parse(src.encode()).root_node
-    return _find_module_mutable_names(root, LANG_CFG["c"])
+    return _find_module_mutable_names(root, LANG_CFG["c"], {"declared": frozenset(), "changing": frozenset()})
 
 
 def test_a_c_array_with_no_initialiser_is_still_a_declaration():

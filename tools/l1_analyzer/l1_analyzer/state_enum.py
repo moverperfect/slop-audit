@@ -2,11 +2,11 @@
 
 This is the classifier's own walk, moved out of state_bounds so that file stays under the
 god-file line the meter enforces on itself, and restructured so it reports TWO things instead
-of one. It used to hand back a list of state keys: the names it decided were state. Everything
-it looked at and declined - a `const` binding, a plain `static`, a TypedDict field nothing
-references - vanished, and with it the only evidence that the reader had been there at all.
+of one. Handing back only a list of state keys loses everything the walk looked at and
+declined: a `const` binding, a plain `static`, a TypedDict field nothing references. With
+those gone, so is the only evidence that the reader was there at all.
 
-That absence is what made the published coverage number wrong. `state_census` counts
+That absence is what makes a published coverage number wrong. `state_census` counts
 declaration sites; the classifier counted conclusions; and the ratio of the two called a
 correctly declined declaration a missed one. A file holding one TypedDict of five fields and
 one module-level `cache = {}` reported six declared, one admitted, and 0.167 "coverage" with
@@ -55,7 +55,7 @@ def _put(cands: Cands, site: Site, key: str) -> None:
     The same site can be reached twice - `x = 0` and `x = 1` at module scope are one binding
     written twice - and a repeat must not create a second finding. When one visit declines and
     another admits, the admitting answer wins: the walk did produce a key for that declaration,
-    and reporting it as declined would lose a finding the classifier used to make. Overwriting
+    and reporting it as declined would lose a finding the classifier makes. Overwriting
     an existing dict entry keeps its original insertion position, so source order survives."""
     if site not in cands or key:
         cands[site] = key
@@ -92,7 +92,11 @@ def _py_module(root: Node, cfg: LangCfg) -> Cands:
     CANDIDATE list, which is the set of bindings the rule was run over. A name the rule declined
     - a type alias, an uppercase constant, a dunder - was read, and this is the only place that
     can still say so."""
-    admitted = _find_module_mutable_names(root, cfg)
+    # Python only, and the class sets are read by the Java and C# field scan alone. Passed
+    # empty rather than defaulted, so a caller that should have supplied them gets a type
+    # error instead of a quietly lower number.
+    admitted = _find_module_mutable_names(
+        root, cfg, {"declared": frozenset(), "changing": frozenset()})
     cands: Cands = {}
     for node in shallow_candidates(root, cfg["module_level_assign"]):
         left = _field(node, "left")
@@ -117,8 +121,8 @@ def _js_binds_something_writable(declarator: Node) -> bool:
 
     `const` says the NAME cannot be rebound. It says nothing about the object, and an object
     literal bound to a const and then written through is exactly unbounded state. This walk
-    declined every const until 2026-09-06, so two files that behave identically at run time
-    got opposite readings off a keyword:
+    admits a const, because declining every const gives two files that behave identically
+    at run time opposite readings off a keyword:
 
         export let   CACHE = {};  export function put(k, v) { CACHE[k] = v; }   promiscuous
         export const CACHE = {};  export function put(k, v) { CACHE[k] = v; }   nothing
@@ -194,8 +198,8 @@ def _rust_static_is_writable(item: Node) -> bool:
 
     `static mut` was the only shape this reader admitted, and `static mut` is nearly extinct:
     it requires `unsafe` at every access, so modern Rust holds global state through interior
-    mutability instead. The two shapes that are how it is actually done both read as nothing
-    until 2026-09-06:
+    mutability instead. A reader admitting only `static mut` therefore sees nothing in the
+    two shapes that are how it is actually done:
 
         pub static COUNTER: AtomicUsize = AtomicUsize::new(0);
         pub static CACHE: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);

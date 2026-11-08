@@ -49,6 +49,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 from tree_sitter import Node
 
@@ -210,7 +211,183 @@ def _declared_modifiers(field: Node) -> set[str]:
     return words
 
 
-def _module_mutables_class_fields(root: Node, cfg: LangCfg) -> set[str]:
+# A class declaration, by the bare name a field's type can mention.
+RepoTypes = dict[str, Node]
+
+
+class FieldFact(TypedDict):
+    """What one field declaration says, with the parse tree left behind.
+
+    Three facts decide whether a field is state, and none of them needs a node: whether the
+    source fixes the reference, what type the reference names, and whether that type is an
+    array. Reading them out once is what lets the closure below run over plain data.
+
+    `names` is empty where the grammar recorded no type at all. That is not "no type", it is
+    "a type nobody read", and the rule treats it as able to change for exactly that reason."""
+    fixed: bool
+    names: str
+    array: bool
+
+
+class RepoClasses(TypedDict):
+    """What one repository's own class declarations say, as two sets of names.
+
+    `declared` is every class the tree declares. `changing` is those holding something able
+    to change after a constructor has run. Both are facts about the repository, so both are
+    settled once, before any file is scored."""
+    declared: frozenset[str]
+    changing: frozenset[str]
+
+
+def repo_class_types(roots: list[tuple[Node, str]], cfg: LangCfg) -> RepoTypes:
+    """The classes one repository declares, by name.
+
+    Two files declaring one name keep one declaration, and that is a real limit rather than
+    a tidy-up. L1.18 matches a field reference by bare name, so it could not tell which of
+    two same-named classes a field meant even if both were kept."""
+    found: RepoTypes = {}
+    for root, _rel in roots:
+        for node in _deep_nodes(root, cfg["class_decl_types"]):
+            named = node.child_by_field_name("name")
+            if named is not None:
+                found.setdefault(_text(named), node)
+    return found
+
+
+def class_fields(roots: list[tuple[Node, str]], cfg: LangCfg) -> dict[str, tuple[FieldFact, ...]]:
+    """What each declared class holds, read off the tree once.
+
+    The parse tree is walked here and nowhere after. An earlier draft walked it inside the
+    closure instead, once per class per pass, which cost 21.8 seconds on prestodb/presto
+    and recomputed the same field list every time the set grew. Separating the reading from
+    the deciding is what removes that, and it leaves the decision a function of plain data
+    that a test can state without a parser."""
+    return {name: tuple(_field_fact(field, cfg)
+                        for field in _deep_nodes(node, cfg["field_decl_types"]))
+            for name, node in repo_class_types(roots, cfg).items()}
+
+
+def _field_fact(field: Node, cfg: LangCfg) -> FieldFact:
+    """One field declaration, reduced to the three facts that decide it."""
+    type_node = _declared_type_node(field)
+    return {
+        "fixed": _reference_is_fixed(field, cfg),
+        "names": "" if type_node is None else _bare_type_name(type_node),
+        "array": type_node is not None and type_node.type in _ARRAY_TYPES,
+    }
+
+
+def changing_names(fields: dict[str, tuple[FieldFact, ...]],
+                   immutable: frozenset[str]) -> frozenset[str]:
+    """Which declared classes hold something able to change, closed over the holders.
+
+    A class holding a field the source leaves mutable goes in on the first pass. A class all
+    of whose fields are fixed goes in when one of them names something able to change: an
+    array, a class already in, or a type the tree does not declare and the language does not
+    settle. Each pass can only add names, so the passes repeat until one adds nothing, and
+    at that point every holder above a mutable field is in and nothing else is.
+
+    Pure, and it takes no parse tree: the facts arrive as data and the answer is a set of
+    names. The set only grows and the names are finite, so it ends without a depth limit.
+    Two classes holding each other end outside it, which is right, because neither holds
+    anything that changes."""
+    declared = frozenset(fields)
+    changing: set[str] = set()
+    while True:
+        found = {name for name, facts in fields.items()
+                 if name not in changing
+                 and any(_fact_can_change(fact, declared, changing, immutable)
+                         for fact in facts)}
+        if not found:
+            return frozenset(changing)
+        changing |= found
+
+
+def _fact_can_change(fact: FieldFact, declared: frozenset[str],
+                     changing: frozenset[str] | set[str],
+                     immutable: frozenset[str]) -> bool:
+    """Whether the thing one field reaches can change after a constructor has run.
+
+    This is the question `final` does not answer. The keyword fixes the reference; this
+    reads what the reference reaches. A field the source leaves mutable can change on its
+    own account. So can an array, whatever it holds, since its elements are writable however
+    fixed the name is. So can a type the grammar never recorded, because a type nobody read
+    is not a type anybody settled, and so can a class already known to change.
+
+    A type on the language's immutable list cannot, and neither can a class the tree declares
+    that nothing has put in the changing set. Those two are how a chain of immutable holders
+    stays immutable and how two classes holding each other settle.
+
+    Everything else can. That default carries most of the effect on real code: the analyzer
+    cannot open `java.sql.Connection`, so it cannot show the reference reaches something
+    fixed, and counting the field is the answer that does not claim what it has not read."""
+    if not fact["fixed"] or fact["array"] or not fact["names"]:
+        return True
+    if fact["names"] in changing:
+        return True
+    if fact["names"] in immutable:
+        return False
+    return fact["names"] not in declared
+
+
+def repo_classes(roots: list[tuple[Node, str]], cfg: LangCfg) -> RepoClasses:
+    """The two name sets a Java or C# field marked final is decided against."""
+    fields = class_fields(roots, cfg)
+    return {"declared": frozenset(fields),
+            "changing": changing_names(fields, cfg["immutable_types"])}
+
+
+def _reference_is_fixed(field: Node, cfg: LangCfg) -> bool:
+    """Whether the source says this field names the same thing for the object's whole life.
+
+    True for a field carrying final, readonly or const, and true for a C# property with no
+    setter, which says the same thing in the other spelling the language offers. This settles
+    the REFERENCE and says nothing about what the reference reaches, which is why every
+    caller asks about the declared type next."""
+    if _declared_modifiers(field) & cfg["immutable_modifiers"]:
+        return True
+    return not _is_settable(field)
+
+
+def _declared_type_node(field: Node) -> Node | None:
+    """The node carrying a declaration's type, in both grammars.
+
+    Java hangs the type on the field declaration. C# hangs it one level down, on the
+    `variable_declaration` inside the field, and hangs it on the declaration itself for a
+    property. Asking the node and then asking its children reads all three without a
+    per-grammar branch.
+
+    None where the grammar recorded no type."""
+    own = field.child_by_field_name("type")
+    if own is not None:
+        return own
+    for child in field.children:
+        nested = child.child_by_field_name("type")
+        if nested is not None:
+            return nested
+    return None
+
+
+# A type whose elements are writable however fixed the reference is.
+_ARRAY_TYPES = ("array_type",)
+
+
+def _bare_type_name(type_node: Node) -> str:
+    """A declared type's own name, without its type arguments, its package or its question mark.
+
+    `java.util.List<Order>` reads as `List`, because a list of immutable orders is still a
+    list that accepts `add` and `clear`. Dropping the package is what matches a fully
+    qualified name against a class the repository declares under its short name. Dropping the
+    trailing `?` is what stops C#'s `readonly string? name` reading as state: the grammar
+    wraps a nullable in its own node, so the text arrives as `string?` and misses the
+    immutable list by one character."""
+    first = type_node.child_by_field_name("name")
+    text = _text(first) if first is not None else _text(type_node)
+    bare = text.split("<")[0].strip().rstrip("?")
+    return bare.rsplit(".", 1)[-1]
+
+
+def _module_mutables_class_fields(root: Node, cfg: LangCfg, classes: RepoClasses) -> set[str]:
     """Java/C#: mutable state is every field not declared final, readonly or const.
 
     Two things the old scan could not do. It reached only root children and one level
@@ -227,15 +404,17 @@ def _module_mutables_class_fields(root: Node, cfg: LangCfg) -> set[str]:
     the source. Bare field access is then counted by the identifier arm of
     _count_mutable_refs, which is the other half of this correction: the member-access
     arm sees only `this.x`, and `this.` is optional in both languages."""
-    immutable = cfg["immutable_modifiers"]
     mutables: set[str] = set()
     for field in _deep_nodes(root, cfg["field_decl_types"]):
-        if _declared_modifiers(field) & immutable:
-            continue
-        # A PROPERTY WITH NO SETTER CANNOT BE REASSIGNED, which is what `readonly` says
-        # about a field. C# spells the same fact two ways and the modifier check above can
-        # only read one of them.
-        if not _is_settable(field):
+        fact = _field_fact(field, cfg)
+        # A FIXED REFERENCE IS NOT FIXED STATE. `final` settles which object the field
+        # names and settles nothing about that object, so the declared type is read before
+        # the field is cleared. Measured on 2026-11-08 across 253 repositories, clearing on
+        # the keyword alone cost Java 20 median points and C# 11, because the objects a
+        # class depends on live in final fields in both languages. See
+        # tests/test_final_fields_that_change.py for the jedis case this corrects.
+        if not _fact_can_change(fact, classes["declared"], classes["changing"],
+                                cfg["immutable_types"]):
             continue
         for name in _declared_names(field):
             if name not in cfg["this_ident"]:
@@ -284,7 +463,7 @@ def _declared_names(field: Node) -> list[str]:
     return [_text(named)] if named is not None else []
 
 
-def _module_mutables_text(root: Node, cfg: LangCfg) -> set[str]:
+def _module_mutables_text(root: Node, cfg: LangCfg, _classes: RepoClasses) -> set[str]:
     """The text heuristic, for the languages with no structural scan yet.
 
     `const_keywords` is read by direct subscript, with no default. The default it used
@@ -308,16 +487,16 @@ def _module_mutables_text(root: Node, cfg: LangCfg) -> set[str]:
     return mutables
 
 
-def _module_mutables_python_scan(root: Node, cfg: LangCfg) -> set[str]:
+def _module_mutables_python_scan(root: Node, cfg: LangCfg, _classes: RepoClasses) -> set[str]:
     return _module_mutables_python(shallow_candidates(root, cfg["module_level_assign"]),
                                   cfg["this_ident"], cfg["type_constructors"])
 
 
-def _module_mutables_specifier_scan(root: Node, cfg: LangCfg) -> set[str]:
+def _module_mutables_specifier_scan(root: Node, cfg: LangCfg, _classes: RepoClasses) -> set[str]:
     return _module_mutables_by_specifier(shallow_candidates(root, cfg["module_level_assign"]))
 
 
-def _module_mutables_c_scan(root: Node, cfg: LangCfg) -> set[str]:
+def _module_mutables_c_scan(root: Node, cfg: LangCfg, _classes: RepoClasses) -> set[str]:
     """File-scope declarations in C, read from the parse tree rather than from line text.
 
     C used the text heuristic, which needs an `=` on the line, so `static int cache[256];`
@@ -409,7 +588,10 @@ def shallow_candidates(root: Node, assign_types: tuple[str, ...]) -> list[Node]:
 # path by omission, not by decision, and inherited its shared keyword default with it.
 # Every LANG_CFG entry now names its scan, and a missing name is a KeyError here
 # rather than a silent default.
-_MODULE_SCANS: dict[str, Callable[[Node, LangCfg], set[str]]] = {
+# One signature, because one table dispatches them. Four of the five ignore the third
+# parameter: only Java and C# decide a field by its declared type, and the alternative to
+# an ignored parameter is binding the map into the table behind the caller's back.
+_MODULE_SCANS: dict[str, Callable[[Node, LangCfg, RepoClasses], set[str]]] = {
     "python_fields": _module_mutables_python_scan,
     "mutable_specifier": _module_mutables_specifier_scan,
     "class_fields": _module_mutables_class_fields,
@@ -419,14 +601,20 @@ _MODULE_SCANS: dict[str, Callable[[Node, LangCfg], set[str]]] = {
 
 
 # honest-code-allow: L1.21.1 - _find_module_mutable_names and _receiver_names each dispatch into a different table, and the second reads a per-language key the first does not. What they have in common is being one line long
-def _find_module_mutable_names(root: Node, cfg: LangCfg) -> set[str]:
+def _find_module_mutable_names(root: Node, cfg: LangCfg, classes: RepoClasses) -> set[str]:
     """The names in one file that L1.18 treats as external mutable state.
 
     For Java and C# these are class fields rather than module-level bindings, because
     those two languages have no module scope worth measuring and their state is fields.
     The name is kept for the finite-testability classifier, which reads this function
-    for Python only."""
-    return _MODULE_SCANS[cfg["module_scan"]](root, cfg)
+    for Python only.
+
+    `classes` carries what the repository's own class declarations say, which is what a
+    Java or C# field marked final is decided against. Callers in the other seven languages
+    pass two empty sets, and they pass them rather than letting them default: a default here
+    would let a caller that forgot them get a quietly lower number instead of a type
+    error."""
+    return _MODULE_SCANS[cfg["module_scan"]](root, cfg, classes)
 
 def _count_mutable_refs(
     body: Node, cfg: LangCfg, module_mutables: set[str], receiver_names: set[str], bounded: set[str]
@@ -439,16 +627,16 @@ def _count_mutable_refs(
 
     `bounded` is the set of state keys the finite-testability classifier could bound in
     this file, and a reference to one of them does not count. That is the fourth
-    correction: L1.18 used to count a reference to outside state whether or not the
-    state could take unboundedly many values, so a read keyed by a literal against a
-    closed set scored identically to an unbounded accumulator. The two are not the same
+    correction: counting a reference to outside state whether or not the state can take
+    unboundedly many values scores a read keyed by a literal against a closed set
+    identically to an unbounded accumulator. The two are not the same
     fact about testability, and the classifier printed on the same panel already told
     them apart while the ratio did not.
 
     The operator joining receiver to member is read from the language's own config rather
-    than assumed. It used to be a hard-coded `.`, which is right in eight of the nine
-    languages and wrong in C, where a caller's record is reached as `s->cache`. Together
-    with the receiver gap recorded on `_RECEIVER_SCANS` that made this arm dead code for C.
+    than assumed. A hard-coded `.` is right in eight of the nine languages and wrong in C,
+    where a caller's record is reached as `s->cache`. Together with the receiver gap
+    recorded on `_RECEIVER_SCANS`, that makes this arm dead code for C.
 
     The classifier keys instance state by the same text this walk sees - `self.x`,
     `this.x`, `@ivar`, and the bare field name in Java and C# - so the two vocabularies
@@ -702,11 +890,15 @@ def analyze_mutable_state(repo: Path, lang: str) -> L1Result:
     cfg = LANG_CFG[lang]
     roots, skipped = _parsed_roots(repo, lang, cfg)
     immutable_ctors = _immutable_ctors_for(lang, roots)
+    # Settled across the whole tree before any file is scored, because a field marked final
+    # is decided by reading the class its type names and that class is rarely in the same
+    # file.
+    classes = repo_classes(roots, cfg)
 
     total_funcs = 0
     mutable_funcs = 0
     for root, rel in roots:
-        module_mutables = _find_module_mutable_names(root, cfg)
+        module_mutables = _find_module_mutable_names(root, cfg, classes)
         bounded = _bounded_state_keys(root, rel, lang, cfg, immutable_ctors)
         file_total, file_mutable = _count_file_functions(root, cfg, module_mutables, bounded)
         total_funcs += file_total
@@ -756,9 +948,10 @@ def mutable_function_names(repo: Path, lang: str) -> list[str]:
     cfg = LANG_CFG[lang]
     roots, _skipped = _parsed_roots(repo, lang, cfg)
     immutable_ctors = _immutable_ctors_for(lang, roots)
+    classes = repo_classes(roots, cfg)
     names: list[str] = []
     for root, rel in roots:
-        module_mutables = _find_module_mutable_names(root, cfg)
+        module_mutables = _find_module_mutable_names(root, cfg, classes)
         bounded = _bounded_state_keys(root, rel, lang, cfg, immutable_ctors)
         names.extend(_file_mutable_names(root, cfg, module_mutables, bounded))
     return names
@@ -773,8 +966,9 @@ def module_mutable_names(repo: Path, lang: str) -> set[str]:
     cfg = LANG_CFG[lang]
     parser = _get_parser(lang)
     files, _skipped, _test_lines = _read_source_bytes(repo, cfg["extensions"], scope=PRODUCTION)
+    parsed = [(parser.parse(src).root_node, str(path)) for path, src in files]
+    classes = repo_classes(parsed, cfg)
     out: set[str] = set()
-    for _path, src in files:
-        root = parser.parse(src).root_node
-        out |= _find_module_mutable_names(root, cfg)
+    for root, _rel in parsed:
+        out |= _find_module_mutable_names(root, cfg, classes)
     return out
