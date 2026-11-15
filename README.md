@@ -109,7 +109,7 @@ uv run slop-audit-l1 path/to/repo --honest-code-clauses    # the per-clause pane
 
 ### What each one measures today
 
-Both tools measure all twenty-five indicators, as of 2026-09-23. The table that used to stand here listed which ones the portable binary had not reached yet, and the last of them, L1.14, was ported on that date.
+The two tools measure the same set, so the table below carries no exceptions. The count of Layer 1 indicators is stated once, in the catalog at `spec/03-layer1-indicators.md`, and nothing repeats it here.
 
 | | Portable binary | Python reference |
 |---|---|---|

@@ -13,13 +13,23 @@ the whole argument for publishing a share at all.
 import typing
 
 from l1_analyzer.honest_code import ConformityRow
-from l1_analyzer.pytest_trace import L1Result
+from l1_analyzer.pytest_trace import L1Result, Reading
 
 _FIELDS = typing.get_type_hints(ConformityRow)
 
 
 def test_the_row_is_an_indicator_result_and_six_fields_more():
-    assert set(typing.get_type_hints(L1Result)) < set(_FIELDS)
+    """Compared against `Reading`, which is the value, the band and the sentence.
+
+    It was compared against `L1Result` until 2026-11-12, when that type became `Reading`
+    plus the decision-point count only the coverage indicator's static fallback produces.
+    This row is not that fallback and never writes a count, so `L1Result`'s fields stopped
+    being a subset of its own, and inheriting from `L1Result` had put a field in this row's
+    declaration that nothing writes. The row is built on a reading, and this is the
+    assertion that says so."""
+    assert set(typing.get_type_hints(Reading)) < set(_FIELDS)
+    assert "decision_points" not in _FIELDS
+    assert "decision_points" in typing.get_type_hints(L1Result)
 
 
 def test_the_row_carries_what_the_share_left_out():

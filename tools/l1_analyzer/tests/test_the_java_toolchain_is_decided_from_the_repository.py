@@ -45,15 +45,16 @@ def test_a_gradle_repository_shipping_its_own_wrapper_uses_that_wrapper(tmp_path
 def test_a_gradle_project_is_measured_not_refused(tmp_path):
     (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
     (tmp_path / "gradlew").write_text("#!/bin/sh\n")
-    build = java_trace._build(tmp_path)
+    found = java_trace._builds(tmp_path)
+    build = found["builds"][0]
     assert build["system"] == "gradle" and build["command"] == str(tmp_path / "gradlew")
 
 
 def test_a_kotlin_gradle_project_is_recognised_too(tmp_path):
     (tmp_path / "build.gradle.kts").write_text("plugins { java }\n")
     (tmp_path / "gradlew").write_text("#!/bin/sh\n")
-    build = java_trace._build(tmp_path)
-    assert isinstance(build, dict) and build["system"] == "gradle"
+    found = java_trace._builds(tmp_path)
+    assert not isinstance(found, str) and found["builds"][0]["system"] == "gradle"
 
 
 def test_maven_wins_when_a_project_carries_both_builds(tmp_path):
@@ -63,12 +64,12 @@ def test_maven_wins_when_a_project_carries_both_builds(tmp_path):
     (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
     (tmp_path / "mvnw").write_text("#!/bin/sh\n")
     (tmp_path / "gradlew").write_text("#!/bin/sh\n")
-    build = java_trace._build(tmp_path)
-    assert isinstance(build, dict) and build["system"] == "maven"
+    found = java_trace._builds(tmp_path)
+    assert not isinstance(found, str) and found["builds"][0]["system"] == "maven"
 
 
 def test_a_directory_with_no_build_at_all_is_told_what_it_needs(tmp_path):
-    reason = java_trace._build(tmp_path)
+    reason = java_trace._builds(tmp_path)
     assert isinstance(reason, str)
     assert "pom.xml" in reason and "build.gradle" in reason
 
@@ -82,7 +83,7 @@ def test_a_maven_project_with_no_maven_available_says_so(tmp_path, monkeypatch):
     against its own fixture."""
     (tmp_path / "pom.xml").write_text("<project/>\n")
     monkeypatch.setenv("PATH", str(tmp_path / "nothing-here"))
-    reason = java_trace._build(tmp_path)
+    reason = java_trace._builds(tmp_path)
     assert isinstance(reason, str)
     assert "mvn" in reason and "mvnw" in reason
 
@@ -90,7 +91,7 @@ def test_a_maven_project_with_no_maven_available_says_so(tmp_path, monkeypatch):
 def test_a_gradle_project_with_no_gradle_available_says_so(tmp_path, monkeypatch):
     (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
     monkeypatch.setenv("PATH", str(tmp_path / "nothing-here"))
-    reason = java_trace._build(tmp_path)
+    reason = java_trace._builds(tmp_path)
     assert isinstance(reason, str)
     assert "gradle" in reason and "gradlew" in reason
 
@@ -104,7 +105,7 @@ def test_a_maven_project_with_maven_on_the_path_is_measurable(tmp_path, monkeypa
     mvn.write_text("#!/bin/sh\n")
     mvn.chmod(0o755)
     monkeypatch.setenv("PATH", str(binaries))
-    build = java_trace._build(tmp_path)
+    build = java_trace._builds(tmp_path)["builds"][0]
     assert build["system"] == "maven" and build["command"] == str(mvn)
 
 
@@ -114,5 +115,5 @@ def test_the_build_is_read_from_the_filesystem_once(tmp_path):
     agreed, and two reads are two answers that can disagree."""
     import inspect
 
-    source = inspect.getsource(java_trace._build)
+    source = inspect.getsource(java_trace._build_at)
     assert source.count("_command(") == 1

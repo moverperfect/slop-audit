@@ -50,9 +50,9 @@ _INF = 10 ** 9
 class Edge:
     """One arc of the flow graph: where it goes, what is left, and where its opposite sits.
 
-    Three named fields rather than three positions. It was a list typed as a list of graph
-    NODES, and it holds a node and two numbers, so `capacity > 0` was comparing a node to a
-    number. Fourteen sites indexed it by position, where `[1]` meant capacity and `[2]` meant
+    Three named fields rather than three positions. Typed as a list of graph NODES while
+    holding a node and two numbers, `capacity > 0` compares a node to a number. Fourteen
+    sites index it by position, where `[1]` means capacity and `[2]` means
     the back-reference, and nothing but convention said which was which.
 
     A record rather than a tuple because the capacity is spent in place as flow is pushed,

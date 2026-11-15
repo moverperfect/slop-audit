@@ -67,7 +67,7 @@ def _compiler(cc: str, repo: Path, timeout_seconds: float) -> str:
 def make_target_in(text: str) -> tuple[str | None, str]:
     """The first of `test`/`check` a makefile declares as a target, and why there is none.
 
-    A pure function of the text. It used to walk three filenames and open one before it
+    A pure function of the text. Walking three filenames and opening one before it
     could decide anything, so every test of the DECISION had to build a directory first.
     The anchor matters: `^test\\s*:` is a rule declaring the target, and a recipe line that
     merely mentions the word is not."""

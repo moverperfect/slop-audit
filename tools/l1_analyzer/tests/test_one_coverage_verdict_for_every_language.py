@@ -23,7 +23,11 @@ from l1_analyzer import pytest_trace
 
 
 def _verdict(**kwargs):
-    return pytest_trace.coverage_verdict(**kwargs, timeout_seconds=300.0)
+    """`said`, `lines` and `a_test_ran` default here and nowhere else: a test that is not
+    about the evidence line, the line-coverage pair or whether a test ran states none of
+    them, and a test about one of them passes it and overrides this."""
+    return pytest_trace.coverage_verdict(
+        **{"said": "", "lines": None, "a_test_ran": True, **kwargs}, timeout_seconds=300.0)
 
 
 _WORDS = {
@@ -112,3 +116,67 @@ def test_a_runner_whose_tool_asks_more_keeps_its_own(module):
 
     source = inspect.getsource(importlib.import_module(f"l1_analyzer.{module}"))
     assert "def _coverage_verdict" in source, module
+
+
+# --------------------------------------------------------------------------------------
+# Line coverage, which falsification criterion 6 compares decision-space coverage against,
+# and which section 3.6 says overstates verification by at least 2x. It comes out of the same
+# report as the branch pair, so carrying one and not the other would have cost a second pass
+# over 300 repositories.
+# --------------------------------------------------------------------------------------
+
+def test_the_line_pair_is_printed_beside_the_branch_pair():
+    got = _verdict(covered=120, total=400, returncode=0, lines=(900, 1500), **_WORDS)
+    assert "120/400 decision branches" in got["details"]
+    assert got["details"].endswith("; lines 900/1500")
+    # The band and the value still grade the DECISION share, not the line share.
+    assert got["value"] == 30.0
+
+
+def test_a_tool_that_reports_no_line_figure_says_nothing_rather_than_zero():
+    """An explicit None prints no suffix. A `; lines 0/0` would read as a measured zero."""
+    got = _verdict(covered=120, total=400, returncode=0, lines=None, **_WORDS)
+    assert "lines" not in got["details"]
+
+
+def test_the_line_pair_survives_a_failing_suite():
+    """A red suite still reports its coverage, and both figures are true of that run."""
+    got = _verdict(covered=1, total=4, returncode=1, lines=(10, 100), **_WORDS)
+    assert "suite exit 1" in got["details"]
+    assert got["details"].endswith("; lines 10/100")
+
+
+# --------------------------------------------------------------------------------------
+# A report exists whenever the coverage tool was loaded, not whenever a suite ran. Two rows
+# proved what that costs: ChromeDevTools/chrome-devtools-mcp published 43.8 per cent and Slop
+# over 16 branches of a build script that had failed, and styled-components published 100 per
+# cent and Healthy over 4 branches of a 50,000-line project, because the tool had wrapped a
+# task runner and measured its shim scripts.
+# --------------------------------------------------------------------------------------
+
+def test_a_run_where_no_test_executed_is_refused_rather_than_banded():
+    got = _verdict(covered=4, total=16, returncode=1, a_test_ran=False, **_WORDS)
+    assert got["value"] == "n/a"
+    assert got["band"] == "n/a"
+    assert "no test ran" in got["details"]
+    assert "what was loaded rather than what was tested" in got["details"]
+
+
+def test_a_run_where_a_test_executed_is_measured():
+    got = _verdict(covered=4, total=16, returncode=1, a_test_ran=True, **_WORDS)
+    assert got["value"] == 25.0
+    assert got["band"] != "n/a"
+
+
+def test_a_runner_that_cannot_tell_keeps_its_previous_answer():
+    """None is not False. Ruby owns no run-summary reader, and refusing its rows on a guess
+    would trade one false reading for another."""
+    got = _verdict(covered=4, total=16, returncode=1, a_test_ran=None, **_WORDS)
+    assert got["value"] == 25.0
+
+
+def test_the_refusal_outranks_the_report_it_would_have_read():
+    """Checked before the report, so a full report from a run that tested nothing is still
+    refused rather than scored."""
+    got = _verdict(covered=900, total=1000, returncode=1, a_test_ran=False, **_WORDS)
+    assert got["value"] == "n/a"

@@ -216,9 +216,9 @@ class Counts(TypedDict):
 class Hit(NamedTuple):
     """One raw match, before matches of the same credential are grouped together.
 
-    A record rather than a positional tuple. It was declared as five fields and built with
-    six, so the comment naming the five was the only description of it anywhere and it was
-    wrong. Unpacking a six-tuple against five names is a runtime error the moment anything
+    A record rather than a positional tuple. Declared as five fields and built with six, a
+    comment naming the five is the only description of it anywhere and it is wrong.
+    Unpacking a six-tuple against five names is a runtime error the moment anything
     reads it, and every read went through positions rather than names."""
 
     rule: str
@@ -394,10 +394,10 @@ _BINARY_PROBE_BYTES = 8192
 def _read_text_bytes(path: Path, max_bytes: int) -> bytes | None:
     """The file's bytes, or None when it is binary, too large, or unreadable.
 
-    THE ORDER IS THE POINT. The binary test used to run after `path.read_bytes()`, so every
-    binary file in the tree was read in full and then discarded on the same NUL check. That
-    cost is invisible on a source repository and ruinous on one carrying assets: 45,303
-    committed PNGs across 1.0 GB did not finish scanning in ten minutes, where two ordinary
+    THE ORDER IS THE POINT. A binary test running after `path.read_bytes()` reads every
+    binary file in the tree in full and then discards it on the same NUL check. That cost
+    is invisible on a source repository and ruinous on one carrying assets: 45,303
+    committed PNGs across 1.0 GB do not finish scanning in ten minutes, where two ordinary
     repositories took seconds.
 
     Deciding from the first chunk is content-based, which is why there is no extension list
@@ -470,8 +470,8 @@ def analyze(repo: Path, lang: str) -> SecretScanRow:
     make sense read that way. Occurrences are reported beside each finding."""
     has_packages = _repo_has_packages(repo)
     tracked = _tracked_files(repo)
-    # A record, not a positional tuple. It was declared with five fields and built with six,
-    # so the comment naming the five was the only description and it was wrong. Unpacking a
+    # A record, not a positional tuple. Declared with five fields and built with six, the
+    # comment naming the five is the only description and it is wrong. Unpacking a
     # six-tuple against five names is a runtime error the moment anything reads it.
     raw_hits: list[Hit] = []
     scanned = skipped = 0

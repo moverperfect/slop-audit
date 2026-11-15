@@ -289,7 +289,8 @@ def test_a_parametrize_whose_names_are_neither_a_string_nor_a_tuple_yields_nothi
 def test_regions_of_reads_a_literal_a_bound_name_and_a_factory_call():
     """Two tables, because a name and a call of the same spelling are different facts."""
     names, factories = {"value": {"zero"}}, {"make": {"empty"}}
-    read = lambda text: facets.regions_of(ast.parse(text, mode="eval").body, names, factories)
+    def read(text):
+        return facets.regions_of(ast.parse(text, mode="eval").body, names, factories)
     assert read("7") == {"positive"}
     assert read("value") == {"zero"}
     assert read("make()") == {"empty"}

@@ -241,7 +241,7 @@ def verdict_from_junit(report: str) -> str | None:
     plugin, and puts the exception's name in an attribute, so no terminal width and no
     summary-line wording applies to it.
 
-    It exists because the verdict used to come out of pytest's prose, and that parser was
+    It exists because a verdict taken out of pytest's prose rests on a parser that is
     repaired three times in one day: a version moved the name off the summary line, an
     unparsable transcript was filed as noise, and the summary reason is cut to the terminal
     width so a partial match read as a different exception. Three repairs to one parser is
@@ -283,17 +283,16 @@ def _classify(output: str, returncode: int, record: str) -> str:
     pytest has printed the exception's name in three different places across the versions
     this reader has met, and on pytest 9 the short-summary line carries no name at all.
 
-    An unreadable transcript is its own answer and used to be filed as incidental. That put
-    a fired assertion in a noise bucket, so the proof was discarded and the loop reported
-    clean. Reported on 2026-09-06 from a box whose pytest prints a shape neither of the
+    An unreadable transcript is its own answer, never incidental. Filing it as incidental
+    puts a fired assertion in a noise bucket, so the proof is discarded and the loop reports
+    clean. That happens on a box whose pytest prints a shape neither of the
     first two patterns matched. The two answers send a reader to different places:
     incidental is the generated test's fault and unreadable is ours."""
     if returncode == 124:
         return "error"
     # The record first, because pytest wrote it for a machine. The readings below take
-    # pytest's prose, which is what this parser did alone until 2026-09-06 and what needed
-    # repairing three times that day. They answer when no record was written, which happens
-    # when pytest cannot start at all.
+    # pytest's prose, which is the fragile half and is here only to answer when no record
+    # was written. That happens when pytest cannot start at all.
     recorded = verdict_from_junit(record)
     if recorded is not None:
         return recorded

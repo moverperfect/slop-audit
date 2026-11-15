@@ -220,7 +220,7 @@ def classify_into(corpus: Corpus, relpath: str, suffix: str, raw: bytes) -> None
 def _repo_facts(repo: Path, lang: str) -> RepoFacts:
     """The three repository-level questions a single file cannot answer.
 
-    A walk, and the two decisions it used to make inline are below. What is left obtains
+    A walk, and its two inline decisions are below. What is left obtains
     manifests and Ruby sources and hands their contents to functions that touch nothing."""
     rust_is_library = (repo / "src" / "lib.rs").exists() or any(
         True for _ in _rglob_files(repo, "lib.rs"))

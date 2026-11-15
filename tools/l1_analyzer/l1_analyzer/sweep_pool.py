@@ -110,7 +110,7 @@ def checkouts_for(repo: Path, workers: int, root: Path) -> Checkouts:
             # A copy that will not be made costs a worker, not the run. On a filesystem
             # without reflink, eight copies of a 6 GB checkout is 48 GB of real bytes, and
             # that fails in ways the free copy does not: disk pressure, no space left half
-            # way through the sixth worker. This used to raise, and by the time the pool is
+            # way through the sixth worker. Raising here is wrong, because by the time the pool is
             # made the sweep has already asked a model for every proposal, so the traceback
             # threw away the expensive half.
             break

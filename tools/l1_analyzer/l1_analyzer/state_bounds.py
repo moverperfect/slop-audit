@@ -210,9 +210,9 @@ def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: di
         # could only ever fill two cells.
         cells = _write_key_bound(refs, sp, closed_sets)
         verdict, drives, silence, construct, partition, silence_line = _verdict(
-            # The recursion budget, stated where the recursion starts. It used to be a
-            # default on `_categorize` itself, so the one caller that sets it and the many
-            # recursive calls that spend it looked identical at the call site.
+            # The recursion budget, stated where the recursion starts. As a default on
+            # `_categorize` itself, the one caller that sets it and the many recursive calls
+            # that spend it look identical at the call site.
             [_categorize(r, sp, closed_sets, cells, _REACH_DEPTH) for r in refs], refs)
         # An invoked slot earns NEUTRAL from the compositional rule; that rule has premises.
         if verdict == NEUTRAL and _injected_slot_premise_fails(refs, sp, instance):
@@ -224,7 +224,7 @@ def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: di
     # shape. The filter is handed the spec and decides for itself which of its rules this
     # language can carry - the accumulator rule serves all nine, the other three are still
     # Python-only - so the language gate lives with the rules rather than at the call site,
-    # where it used to withhold every rule from eight languages without saying so.
+    # where a shared default withholds every rule from eight languages without saying so.
     if verdict != NEUTRAL and state_bounds_filters.is_false_positive(key, refs, verdict, sp):
         verdict, drives, silence, construct, partition, silence_line = NEUTRAL, False, "", "", state_partition.EMPTY, 0
     # THE READING WAS INCOMPLETE, and this is the last word on the finding for that reason.

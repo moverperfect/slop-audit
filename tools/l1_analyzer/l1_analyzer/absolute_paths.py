@@ -82,8 +82,8 @@ class Site(TypedDict):
 class Scan(L1Result, total=False):
     """What this scan returns: an indicator result, and the sites behind the count.
 
-    It was `dict[str, object]`, the least precise mapping the language has, and the panel
-    then carried it as an ordinary indicator row while it holds two fields more. `verdict`
+    Not `dict[str, object]`, the least precise mapping the language has, which would let
+    the panel carry this as an ordinary indicator row while it holds two fields more. `verdict`
     is the word a card prints; `findings` is what a reader follows to fix them.
 
     The two are absent, not empty, on a refusal. A scan that ran and found nothing carries

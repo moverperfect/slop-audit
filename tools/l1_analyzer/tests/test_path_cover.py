@@ -200,8 +200,8 @@ def test_more_arms_means_more_walks():
 # `capacity > 0` compared a node to a number, which the type checker reads as comparing a
 # string to an integer and would raise if a node ever were one.
 #
-# Nothing had type-checked this package until 2026-08-29. The algorithm is right, its tests
-# pass, and the declaration above it was false the whole time.
+# The algorithm is right and its tests pass, and neither of those facts makes the
+# declaration above it true. A type checker is what says so.
 # ---------------------------------------------------------------------------
 
 def test_an_edge_says_what_it_holds():

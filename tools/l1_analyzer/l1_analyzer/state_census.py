@@ -47,9 +47,9 @@ So the denominator is the declaration sites THE CLASSIFIER'S OWN WALK REACHED, p
 `visited`, and the refusal is that it reached none of them. `declared` stays beside it,
 because the wider count is the more conservative disclosure of how thin a reading was.
 
-THE DENOMINATOR IS MEASURED PER SITE, ON THE REPOSITORY IN FRONT OF IT. It used to be
-measured per (language, declaration KIND), against a fixture, by the `CAPABILITY` table
-below, and that granularity is the defect this module carried from 2026-08-15 to
+THE DENOMINATOR IS MEASURED PER SITE, ON THE REPOSITORY IN FRONT OF IT. Measured per
+(language, declaration KIND) against a fixture, by the `CAPABILITY` table below, the
+granularity itself is the defect, which this module carried from 2026-08-15 to
 2026-08-16. A kind was recorded readable when ONE fixture of that kind could be read, the
 three record rules made every one of the nineteen pairs readable, `reachable` therefore
 equalled `declared` on every repository, and the refusal could not fire at all. Everything
@@ -64,7 +64,7 @@ or Go struct field is starker still - those two languages enumerate fields from 
 from nothing else, so a field no method touches was never looked at, while the kind's fixture
 says the kind is readable. Measured on sixteen real trees (the six pinned corpus
 repositories and ten local ones) `visited` runs from 323/373 to 1,002/1,002 and reaches zero
-on none of them, so this is a one-way tightening that refuses nothing that used to grade,
+on none of them, so this is a one-way tightening that refuses nothing that graded before,
 and it fires on the case the docstring above has named since the module was written.
 
 `CAPABILITY` survives, and its job is now the one it can do. It no longer decides any
@@ -81,7 +81,7 @@ close it. The largest one left is that a single visited site is enough to grade 
 whose other declarations nothing reached; `unread_kinds` names those kinds on the card so the
 gap is disclosed rather than closed on paper.
 
-WHAT DISCLOSES THAT GAP NOW, and what used to pretend to. `admitted_fraction` divided
+WHAT DISCLOSES THAT GAP NOW, and what only appears to. `admitted_fraction` divided
 `len(findings)` by `declared`: conclusions over declarations, two counts of different things.
 A file holding one TypedDict of five fields and one module-level `cache = {}` published 0.167
 with nothing missed at all - the reader walked every one of the six declarations and was right
@@ -409,10 +409,8 @@ def _rust_toplevel(root: Node) -> list[Site]:
     """`static` items, all of them. Whether the program can change what one holds is a
     verdict about the state, which the classifier issues and the census does not.
 
-    The classifier declined every static without the `mut` keyword until 2026-09-06, and
-    this count is what said so: it reported the declarations while the classifier visited
-    them and returned nothing, which is how the blindness was measurable rather than
-    invisible."""
+    This count is what makes a blind classifier measurable rather than invisible: it
+    reports the declarations while the classifier visits them and returns nothing."""
     return [(MODULE_BINDING, "", _named_field(st, ("name",)))
             for st in root.children if st.type == "static_item" and _named_field(st, ("name",))]
 
@@ -467,10 +465,9 @@ def _file_sites(root: Node, lang: str) -> set[Site]:
 # The capability matrix: for each (language, declaration kind) the census can count, can
 # the CLASSIFIER'S enumerator match one at all?
 #
-# WHAT THIS TABLE DOES AND NO LONGER DOES. It is a regression test on the classifier's rules
-# and it fixes the kind vocabulary. It does NOT decide `visited`, and until 2026-08-16 it
-# decided the denominator the refusal was taken on, under the name `reachable`. That was the
-# wrong unit: a kind is readable here when ONE fixture of it can be read, while readability
+# WHAT THIS TABLE DOES AND DOES NOT DO. It is a regression test on the classifier's rules
+# and it fixes the kind vocabulary. It does NOT decide `visited`, and it must not decide the
+# denominator the refusal is taken on. That is the wrong unit: a kind is readable here when ONE fixture of it can be read, while readability
 # varies site by site within a kind, and once the three record rules landed every pair
 # measured readable and the refusal could not fire on any repository. The denominator is now
 # the classifier's own per-site visit record, measured on the repository being audited.
@@ -517,7 +514,7 @@ CAPABILITY: dict[tuple[str, str], Probe] = {
     },
     # Exported, because that is how module state is written in these two languages and an
     # unexported binding was the one shape the reader could already see. The vector supplied
-    # the property under test until 2026-09-06.
+    # the property under test.
     ("javascript", MODULE_BINDING): {
         "file": "m.js", "admitted": True,
         "source": "export let cache = {};\n\nexport function put(k, v) { cache[k] = v; }\n",
@@ -688,9 +685,9 @@ def _tally(by_file: dict[str, set[Site]], lang: str) -> Tally:
 
     Declarations only. Nothing here says whether anything READ them, because this walk has no
     access to the classifier's; `compare` joins the two and publishes `visited`, which is the
-    denominator the refusal is decided on. A `reachable` count used to be computed here from
-    the capability table, and it could not be: capability is recorded per kind while
-    readability varies per site, so it reported `declared` on every repository and the refusal
+    denominator the refusal is decided on. A `reachable` count cannot be computed here from
+    the capability table: capability is recorded per kind while readability varies per site,
+    so such a count reports `declared` on every repository and the refusal
     it fed never fired."""
     # Seeded from the capability matrix, so every kind this language can spell appears with
     # its count even at zero, and a kind the extractors emit without a capability entry is a
@@ -771,11 +768,11 @@ def compare(repo: Path, lang: str, admitted: int,
     `visited` IS ALSO THE REFUSAL'S DENOMINATOR, and it is the only count in this module
     entitled to be. The refusal - no grade, because the reading never started - is
     `report.census_unread`, and it asks for declarations here, none of them reached, and no
-    finding produced. A separate `reachable` count answered the middle clause from the
-    capability table until 2026-08-16, one answer per (language, kind) taken off a fixture,
-    which reported `declared` on every repository and left the refusal dead. There is one
-    number now, measured on the repository in front of it, and `unread_kinds` names the kinds
-    it found nothing reached so a card can say which construct went unread."""
+    finding produced. A separate `reachable` count off the capability table would answer
+    the middle clause one answer per (language, kind) from a fixture, report `declared` on
+    every repository and leave the refusal dead. This is one number measured on the
+    repository in front of it, and `unread_kinds` names the kinds it found nothing reached
+    so a card can say which construct went unread."""
     if lang not in _FIELDS or lang not in LANG_CFG:
         return uncounted(admitted)
     by_file = _walk(repo, lang)

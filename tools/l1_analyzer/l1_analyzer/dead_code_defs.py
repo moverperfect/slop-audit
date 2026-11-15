@@ -461,7 +461,7 @@ def _c_declared_identifier(node: Node | None) -> Node | None:
     produces and every caller reads the field straight off the node. It already answers
     "nothing" for a shape it cannot descend, so nothing is the answer for no shape at all.
 
-    Named apart from ts_nodes.c_declarator_name, which it used to share a name with. They
+    Named apart from ts_nodes.c_declarator_name, which it must not share a name with. They
     answer different questions and must: this one descends THROUGH a function_declarator to
     reach the function's name, because a definition is what L1.12 is enumerating; that one
     returns nothing for a function_declarator, because a function is not a state binding.

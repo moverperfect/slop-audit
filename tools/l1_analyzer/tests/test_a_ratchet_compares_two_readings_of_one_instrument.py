@@ -1,23 +1,22 @@
 """A count is only comparable to a count the same instrument produced.
 
 The self-audit ratchet stores how many vacuous paths the checker found and fails the build
-when today's count is higher. It stored a bare number, so when the checker itself improved
-the stored figure and the fresh one came from two different instruments and the comparison
-meant nothing.
+when today's count is higher. A bare number cannot carry that comparison: when the checker
+itself improves, the stored figure and the fresh one come from two different instruments and
+the comparison means nothing.
 
-Measured on 2026-09-06. The stored baseline said 6. Today's checker finds 7 in today's code
-and 8 in the code the baseline was recorded against, so by one instrument the codebase
-improved by one and the ratchet reported it as a regression. The one finding it named,
-`_sweep_verdict` in cli.py, is the function written to remove a vacuous affirmative from the
-sweep's own summary line.
-
-This is the shape the instrument exists to name, one level up: a number that meant different
+This is the shape the instrument exists to name, one level up: a number that means different
 things at two times, with nothing saying so. A ratchet that cannot tell "the code got worse"
 from "the checker got better" teaches whoever meets it to run --record, which discards
 whichever of the two it actually was.
 
 So the baseline records what produced the number, and a comparison across two instruments
 refuses rather than reporting a verdict it cannot support.
+
+The identity has to move exactly when behaviour moves, which is why it is taken over the
+parse tree with the prose removed. Taken over the bytes, it moves on a comment, the ratchet
+refuses a comparison that was valid, and the lesson is the same one again: re-record without
+reading.
 """
 
 from __future__ import annotations
@@ -42,6 +41,35 @@ def test_the_recorded_checker_is_the_one_running_now():
     repository, or the ratchet in the repository is comparing two instruments."""
     recorded = json.loads(self_audit.BASELINE.read_text())
     assert recorded["vacuity_checker"] == self_audit.vacuity_checker()
+
+
+_RULE = "def f(x):\n    return x or 1\n"
+
+
+def test_a_comment_leaves_the_identity_alone():
+    """A comment decides nothing, so it is not a different instrument."""
+    assert self_audit._rules_in(_RULE) == self_audit._rules_in(
+        "# anything at all\n" + _RULE)
+
+
+def test_a_docstring_leaves_the_identity_alone():
+    """A docstring decides nothing either, and `ast.parse` keeps it where it drops a
+    comment, so it is the one piece of prose this reader has to remove by name."""
+    assert self_audit._rules_in(_RULE) == self_audit._rules_in(
+        'def f(x):\n    """Say what it does."""\n    return x or 1\n')
+
+
+def test_a_function_that_is_only_a_docstring_still_parses_back():
+    """Removing the docstring empties the body, and a body cannot be empty. Without the
+    `pass` that replaces it, taking the prose out raises instead of answering."""
+    assert self_audit._rules_in('def f():\n    """Nothing else here."""\n')
+
+
+def test_a_changed_rule_is_a_different_instrument():
+    """The direction that has to keep working. A reading taken by a checker that decides
+    differently is not comparable, and this is what says so."""
+    assert self_audit._rules_in(_RULE) != self_audit._rules_in(
+        "def f(x):\n    return x or 2\n")
 
 
 @pytest.mark.parametrize("count,recorded,expect", [

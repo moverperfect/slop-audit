@@ -274,3 +274,90 @@ def test_the_two_languages_without_access_control_say_so(tmp_path):
     assert promiscuous.PROMISCUITY["csharp"]["enforced"] is True
     for lang in ("python", "typescript"):
         assert "underscore" in promiscuous.PROMISCUITY[lang]["rule"]
+
+
+# --------------------------------------------------------------------------------------
+# The call-site count the amendment of 2026-11-05 undertakes to report. Absent from the
+# module until 2026-11-10, so the panel would have run 300 repositories again without it.
+# --------------------------------------------------------------------------------------
+
+_CALLERS = {
+    "java": ("Checkout.java", '''
+package shop;
+
+public class Checkout {
+    public void run(Order order) {
+        order.addItem("pen", 2.0);
+        order.applyCoupon(0.1);
+        order.applyTax(0.2);
+        order.getTotal();
+    }
+}
+'''),
+    "csharp": ("Checkout.cs", '''
+namespace Shop;
+
+public class Checkout
+{
+    public void Run(Order order)
+    {
+        order.AddItem("pen", 2.0);
+        order.ApplyCoupon(0.1);
+        order.ApplyTax(0.2);
+    }
+}
+'''),
+    "python": ("checkout.py", '''
+def run(order):
+    order.add_item("pen", 2.0)
+    order.apply_coupon(0.1)
+    order.apply_tax(0.2)
+    order.get_total()
+'''),
+    "typescript": ("checkout.ts", '''
+export function run(order: Order): void {
+  order.addItem("pen", 2.0);
+  order.applyCoupon(0.1);
+  order.applyTax(0.2);
+}
+'''),
+}
+
+
+@pytest.mark.parametrize("lang", sorted(_CALLERS))
+def test_calls_to_a_public_mutator_are_counted(tmp_path, lang):
+    """Three calls to his three mutators, from a second file. The getter is not a mutator,
+    so a call to it is not counted."""
+    where = _written(tmp_path, lang)
+    name, source = _CALLERS[lang]
+    (where / name).write_text(source)
+    got = promiscuous.promiscuous_state(where, lang)
+    assert isinstance(got, dict), got
+    total = got["mutator_calls_by_type"] + got["mutator_calls_by_name"]
+    assert total == 3, (lang, total, got)
+
+
+@pytest.mark.parametrize("lang,by_type", [("java", True), ("csharp", True),
+                                          ("python", False), ("typescript", False)])
+def test_the_split_follows_the_language_not_the_call(tmp_path, lang, by_type):
+    """Java and C# declare the receiver's type at the call site, so their counts are
+    resolved. Python and TypeScript do not, so theirs are name matches and upper bounds."""
+    where = _written(tmp_path, lang)
+    name, source = _CALLERS[lang]
+    (where / name).write_text(source)
+    got = promiscuous.promiscuous_state(where, lang)
+    assert isinstance(got, dict), got
+    if by_type:
+        assert got["mutator_calls_by_type"] == 3 and got["mutator_calls_by_name"] == 0
+    else:
+        assert got["mutator_calls_by_name"] == 3 and got["mutator_calls_by_type"] == 0
+
+
+def test_a_class_nothing_calls_still_counts_as_promiscuous(tmp_path):
+    """The amendment says the count never gates: a programmer can add a caller tomorrow.
+    So his Order alone, with no caller anywhere, keeps its promiscuity and reports zero
+    calls."""
+    got = promiscuous.promiscuous_state(_written(tmp_path, "java"), "java")
+    assert isinstance(got, dict), got
+    assert got["promiscuous_class_pct"] == 100.0
+    assert got["mutator_calls_by_type"] == 0 and got["mutator_calls_by_name"] == 0

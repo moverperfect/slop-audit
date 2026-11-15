@@ -53,9 +53,9 @@ _EXT_LANG: dict[str, tuple[str, str]] = {
 def parser(grammar: str) -> Parser:
     """One parser for a grammar, built on the spot.
 
-    It used to be cached, and the cache is gone because it was measured: a build costs about
-    a hundredth of a millisecond and it is called once per file, so the cache saved a few
-    milliseconds across an entire audit while carrying an invalidation risk for them.
+    Uncached, and that is measured rather than assumed: a build costs about a hundredth of
+    a millisecond and it is called once per file, so a cache would save a few milliseconds
+    across an entire audit while carrying an invalidation risk for them.
 
     The cache was never there for speed. It replaced a module-level dict a function wrote
     into, which this package's own L1.18 counts as external mutable state. A plain call has

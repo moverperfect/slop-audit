@@ -61,12 +61,12 @@ Drafting status: scope sketch only, written 2026-04-09. Full per-dimension entry
 Each candidate becomes a separate framework extension paper if and when it surfaces enough validation evidence to warrant publication. The cadence is "one extension paper per real engagement-driven gap" rather than "many speculative extensions in one paper." This matches the Pink Elephant / ITIL versioning model where each version is a substantive evolution justified by real-world experience rather than a speculative redesign.
 
 ### Training layer (methodology-side — curriculum-side TODO lives in `curriculum/README.md`)
-- [x] Section 8 structural pass (curriculum tracks, levels, prior experience, reading, exercises, sign-off criteria, cross-rater protocol, recertification)
-- [x] Track 1 L1 Apprentice structural description (Layer 1 only)
-- [x] Track 1 L2 Practitioner structural description (Layers 1 + 2)
-- [x] Track 1 L3 Lead structural description (Layers 1 + 2 + 3)
-- [x] Track 1 L4 Trainer structural description (training delivery)
-- [x] Track 2 LV1 → LV4 structural description (Layer 4 apprenticeship)
+- [x] Section 8 structural pass (one ladder, rungs, prior experience, reading, exercises, sign-off criteria, cross-rater protocol, recertification)
+- [x] Rung 1 Certified Honest Apprentice structural description (Layer 1)
+- [x] Rung 2 Certified Honest Practitioner structural description (Layer 2)
+- [x] Rung 3 Certified Honest Lead structural description (Layer 3)
+- [x] Trainer endorsement structural description (training delivery, held at a rung)
+- [x] Rungs 4 to 7 Observer → Architect structural description (Layer 4 apprenticeship)
 - [x] Prior experience summary table aligned with curriculum README
 - [ ] Section 8 calibration-density pass v1 (blocked on validation cycle producing real cross-rater data)
 - [ ] Consolidated bibliography appendix with full bibliographic entries (currently citations appear only inline in Section 4 headers and Section 8 reading list)

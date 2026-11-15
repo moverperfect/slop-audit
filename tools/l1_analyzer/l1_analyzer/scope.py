@@ -44,7 +44,7 @@ _TEST_DIR_MARKERS = frozenset({"test", "tests"})
 # ---------------------------------------------------------------------------
 #
 # A scope is the set of directory names an indicator removes from its measurement. It
-# used to travel as a bare tuple argument, and sixteen call sites decided their scope from
+# travelling as a bare tuple argument, and sixteen call sites decided their scope from
 # a tuple written beside them: eight spelled ("tests", "test") out in full, five reached
 # ("tests", "test", "conformance") through three separately defined module constants, and
 # three passed (). The tuple had no name, so nothing in the package recorded which
@@ -316,10 +316,10 @@ def _rglob_files(repo: Path, pattern: str) -> Iterator[Path]:
     reaches the filesystem through this line.
 
     `Path.rglob` yields directories as well as files, so a directory whose name ends in
-    a source extension (node_modules/decimal.js is a real one) used to reach a reader,
-    raise IsADirectoryError, and be disclosed as "1 file(s) unreadable and excluded".
-    It is not a file and it is not unreadable, so that disclosure was false. A directory
-    is now neither measured nor counted. `is_file()` follows symlinks, so a symlinked
+    a source extension (node_modules/decimal.js is a real one) would otherwise reach a
+    reader, raise IsADirectoryError, and be disclosed as "1 file(s) unreadable and
+    excluded". It is not a file and it is not unreadable, so that disclosure would be
+    false. A directory is neither measured nor counted. `is_file()` follows symlinks, so a symlinked
     source file is still read, and a file the process may not read still reaches the
     reader and is still disclosed as unreadable.
 

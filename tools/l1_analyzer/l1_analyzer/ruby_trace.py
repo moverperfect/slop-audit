@@ -30,7 +30,7 @@ import shutil
 from pathlib import Path
 from typing import TypedDict
 
-from l1_analyzer import toolchain
+from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary, text_or_empty
 from l1_analyzer.pytest_trace import (
     L1Result,
@@ -199,7 +199,7 @@ def _branch_totals(resultset: ResultSet) -> tuple[int, int]:
 
 
 def _coverage_verdict(covered: int, total: int, returncode: int, version: str,
-                      timeout_seconds: float) -> L1Result:
+                      timeout_seconds: float, said: str, a_test_ran: bool | None) -> L1Result:
     """L1.19 from a finished run and what SimpleCov's branch data carried. No I/O, so it can
     be asserted as a value.
 
@@ -216,7 +216,7 @@ def _coverage_verdict(covered: int, total: int, returncode: int, version: str,
     return coverage_verdict(
         covered=covered, total=total, returncode=returncode,
         timeout_seconds=timeout_seconds, no_report=missing, nothing_to_cover=missing,
-        how="SimpleCov branches", toolchain=version)
+        how="SimpleCov branches", toolchain=version, said=said, lines=None, a_test_ran=a_test_ran)
 
 
 def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override: str | None) -> L1Result:
@@ -234,7 +234,8 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
     resultset_file = repo / "coverage" / ".resultset.json"
     run = _run_untrusted(_COVERAGE_COMMAND[runner](bundle), cwd=repo, env=env, timeout_seconds=timeout_seconds)
     if run.returncode == 124:
-        return _coverage_verdict(0, 0, run.returncode, version, timeout_seconds)
+        return _coverage_verdict(0, 0, run.returncode, version, timeout_seconds,
+                                 disclosure.tail(run.stdout, run.stderr), None)
     # SimpleCov must be started in the suite's spec_helper; it cannot be injected
     # non-invasively. No resultset means we cannot measure - n/a with the exact remedy,
     # never a 0.0 that reads as real-but-terrible coverage (a silent failure is a lie).
@@ -247,7 +248,8 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
         return _na("SimpleCov resultset was unreadable")
 
     covered, total = _branch_totals(resultset)
-    return _coverage_verdict(covered, total, run.returncode, version, timeout_seconds)
+    return _coverage_verdict(covered, total, run.returncode, version, timeout_seconds,
+                             disclosure.tail(run.stdout, run.stderr), None)
 
 
 # ---------------------------------------------------------------------------

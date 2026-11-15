@@ -524,8 +524,8 @@ def _is_reason(node: ast.expr, scope: ast.AST) -> bool:
         return node.id in _parameters(scope)
     if isinstance(node, (ast.List, ast.Dict, ast.Set, ast.Tuple)):
         return True
-    # THE UNCONDITIONAL SENTINEL IS GONE, 2026-08-19. A bare 0, "" or -1 used to be read
-    # as disclosure wherever it appeared, and the comment here said so: "the one place the
+    # THERE IS NO UNCONDITIONAL SENTINEL. Reading a bare 0, "" or -1 as disclosure wherever
+    # it appears is the rule this replaces, and its own comment said so: "the one place the
     # check trades a miss for a false positive on purpose: a half-repair that publishes 0.0
     # beside `band: n/a` reads as a refusal here and is NOT reported." That trade is no
     # longer needed. `_is_refusal_dict` now accepts a sentinel only where the dict SHOWS the
@@ -742,7 +742,7 @@ def _functions(tree: ast.Module) -> list[ast.AST]:
 
 def _blank_path(tokens: frozenset[str], scope: ast.AST) -> _Path:
     """The derivation map is built here, once per function, and read from `_Path` after.
-    It used to sit in a module-level cache, which is hidden state the package's own L1.18
+    It does not sit in a module-level cache, which is hidden state the package's own L1.18
     counts against it - and did, the first time this module was added to the tree."""
     return {"vacuous": {}, "tokens": tokens, "origins": derivation_map(scope),
             "guard_roots": frozenset(), "declined": 0, "emissions": 0, "findings": []}

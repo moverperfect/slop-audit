@@ -21,6 +21,7 @@ command that detects it.
 
 from __future__ import annotations
 
+import ast
 import json
 import pathlib
 import sys
@@ -66,31 +67,55 @@ def vacuous_paths() -> int:
 
 
 def vacuity_checker() -> str:
-    """Which checker produced a vacuous-path count, as a short hash of its own source.
+    """Which checker produced a vacuous-path count, as a short hash of what it decides on.
 
-    A count is only comparable to a count the same instrument produced. This ratchet stored
-    a bare number, so when the checker improved, the stored figure and the fresh one came
-    from two different instruments and the comparison meant nothing.
-
-    Measured on 2026-09-06: the baseline said 6, today's checker found 7 in today's code and
-    8 in the code the baseline was recorded against. By one instrument the codebase had
-    improved by one, and the ratchet called it a regression. The finding it named was
-    `_sweep_verdict`, which is the function written to take a vacuous affirmative off the
-    sweep's own summary line.
+    A count is only comparable to a count the same instrument produced. Storing a bare
+    number means that when the checker improves, the stored figure and the fresh one come
+    from two different instruments and the comparison means nothing.
 
     Both rule files, because `vacuity_size` holds rules the same check applies and a change
-    there moves the count exactly as a change to the other one does."""
+    there moves the count exactly as a change to the other one does.
+
+    Hashed over the parse tree with the prose taken out, never over the bytes. A comment or
+    a docstring does not decide anything, so an edit to one leaves the count where it was
+    and must leave this identity where it was. Hashing bytes makes every prose edit read as
+    a new instrument, the ratchet refuses a comparison that was valid, and whoever meets
+    that learns to re-record the baseline without reading it."""
     import hashlib
 
-    return hashlib.sha256(b"".join(_checker_sources())).hexdigest()[:12]
+    return hashlib.sha256(b"".join(_rules_in(s) for s in _checker_sources())).hexdigest()[:12]
+
+
+def _rules_in(source: str) -> bytes:
+    """One rule file reduced to what it decides on: the tree, minus every docstring.
+
+    `ast.parse` drops comments on its own, because they reach no node. A docstring does
+    reach one, as the first statement of a module, class or function, so it is removed by
+    name here.
+    """
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if not isinstance(body, list) or not body:
+            continue
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                                 ast.AsyncFunctionDef)):
+            continue
+        first = body[0]
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) \
+                and isinstance(first.value.value, str):
+            body.pop(0)
+            if not body:
+                body.append(ast.Pass())
+    return ast.dump(tree).encode()
 
 
 @boundary
-def _checker_sources() -> list[bytes]:
-    """The bytes of the rule files, read from disk. The one edge this identity needs."""
+def _checker_sources() -> list[str]:
+    """The text of the rule files, read from disk. The one edge this identity needs."""
     from l1_analyzer import vacuity_size
 
-    return [pathlib.Path(m.__file__).read_bytes() for m in (vacuity, vacuity_size)]
+    return [pathlib.Path(m.__file__).read_text() for m in (vacuity, vacuity_size)]
 
 
 def vacuity_verdict(count: int, recorded: dict[str, object], checker: str) -> str:

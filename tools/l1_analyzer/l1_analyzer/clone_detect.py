@@ -119,10 +119,10 @@ def normalized_tokens(root: Node, lang: str) -> list[tuple[str, int]]:
 
     # An explicit stack, because this walk stops at a table, a record, an import and a
     # literal rather than reading every node, which is the one thing `ts_nodes.descendants`
-    # cannot be asked for. It recursed until 2026-09-05, and parse-tree depth is set by the
-    # file being audited: a generated expression two thousand deep took the interpreter's
-    # stack and the whole panel with it. Children go on reversed so they come off in source
-    # order, which is the order the line numbers below are appended in.
+    # cannot be asked for. Iteration rather than recursion, because parse-tree depth is set
+    # by the file being audited: a generated expression two thousand deep takes the
+    # interpreter's stack and the whole panel with it. Children go on reversed so they come
+    # off in source order, which is the order the line numbers below are appended in.
     stack = [root]
     while stack:
         node = stack.pop()
@@ -246,9 +246,9 @@ def analyze(repo: Path, lang: str, min_tokens: int = MIN_TOKENS) -> L1Result:
         relpath = str(path.relative_to(repo)) if repo in path.parents else path.name
         streams[relpath] = normalized_tokens(parser_for(path.suffix, lang).parse(src).root_node, lang)
         # Lines that carry a code token, which is what "production LOC" means and what the
-        # numerator now counts. It was every line in the file, blanks and docstrings
-        # included, while the numerator marked whole line ranges: both halves generous, and
-        # generosity in a divisor lowers a percentage, so the mismatch flattered the result.
+        # numerator counts. Counting every line in the file, blanks and docstrings
+        # included, against a numerator that marks whole line ranges makes both halves
+        # generous, and generosity in a divisor lowers a percentage, so it flatters the result.
         # On this package it was worth a band, 7.69% Not Healthy against 10.51% Slop.
         total_lines += len({line for _symbol, line in streams[relpath]})
 

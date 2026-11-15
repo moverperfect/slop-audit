@@ -183,9 +183,9 @@ def compute_git_indicators(repo: Path, since: str | None, until: str | None) -> 
     results: Panel = {}
 
     l1 = doc_only / total_commits * 100
-    # Every one of these carries the counts behind it. Six published a bare percentage
-    # until 2026-08-18, and answering "why is this repository Slop on L1.5" meant
-    # re-deriving from git log what the analyzer had already counted and discarded.
+    # Every one of these carries the counts behind it. A bare percentage makes answering
+    # "why is this repository Slop on L1.5" a re-derivation from git log of what the
+    # analyzer already counted and would otherwise discard.
     results["L1.1"] = {"value": round(l1, 1), "band": band(l1, 10, 1, higher_is_better=True),
                        "details": f"{doc_only} doc-only / {total_commits} commits"}
 

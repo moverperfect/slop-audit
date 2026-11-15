@@ -42,8 +42,8 @@ C_STRUCT_FIELD = (
 # The declaration nothing looked at, which is what the refusal is for. Rust and Go enumerate
 # struct fields from USAGE and from nothing else, so a field no method in the file touches was
 # never reached by any rule - not read and declined, not looked at. The census has named this
-# case since it was written, and until 2026-08-16 nothing could act on it, because capability
-# was recorded per declaration KIND against one fixture and the kind's fixture uses its field.
+# case since it was written, and nothing can act on it while capability is recorded per
+# declaration KIND against one fixture, because the kind's fixture uses its field.
 RUST_UNVISITED_FIELD = (
     "pub struct Store { pub cache: Vec<i32> }\n"
     "\n"
@@ -160,8 +160,8 @@ def test_the_card_says_what_it_could_not_read(tmp_path):
     result = _classify(tmp_path, "m.rs", RUST_UNVISITED_FIELD, "rust")
     md = card.card_markdown(card.build_card("o/r", "rust", _results(result), ran_tests=False, analyzer_version="test"))
     # The card has to say it could not read, not say it in one fixed phrase. It led with
-    # "Insufficient basis" until 2026-08-23; that lead was two words of the tool's own
-    # vocabulary, and it now says the same thing in words a reader outside this project has.
+    # Not "Insufficient basis", which is two words of the tool's own vocabulary. It says
+    # the same thing in words a reader outside this project has.
     assert "we do not have enough to grade this" in md.lower()
 
 
@@ -325,8 +325,8 @@ def test_one_visited_declaration_carries_the_unvisited_ones_and_the_report_says_
         # prose was rewritten on 2026-08-23 because it was written in the vocabulary of the
         # people who built the tool rather than the vocabulary of the person reading the card.
         #
-        # "never looked at" was pinned here until 2026-08-31 and is gone from the card on
-        # purpose. The note asserted a CAUSE the census does not hold: on one real crate it
+        # "never looked at" is off the card on purpose, because the note asserts a CAUSE
+        # the census does not hold: on one real crate it
         # said 347 places went unread, and 204 of those were fields on a record nothing
         # attaches behaviour to, which the reader read and does not count as state. Saying
         # we never looked was false for those, and the promise to go and learn them was one

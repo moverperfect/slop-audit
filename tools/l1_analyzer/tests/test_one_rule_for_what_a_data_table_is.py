@@ -5,9 +5,9 @@ discounts the lines a table spans. A repeated block is copied logic, and a data 
 logic, so L1.13 discounts a table's contents. One premise, read by two indicators for two
 different purposes: one counts the lines, one skips the tokens.
 
-It was one rule until 2026-09-01, when I widened L1.13's half and left L1.17's alone. Both
-had been "a container literal spanning twelve lines or more", which reads how an author laid
-a table out rather than whether it holds any logic. L1.13 learned that a container of
+It is one rule, because widening one half and leaving the other gives the same file two
+answers. "A container literal spanning twelve lines or more" is also the wrong rule, since
+it reads how an author laid a table out rather than whether it holds any logic. L1.13 learned that a container of
 literals is data at any size, that a mapping of names to names is too, and that the line
 binding one to a name is a declaration. L1.17 did not, and for half a day the same file was
 data to one indicator and code to the other.

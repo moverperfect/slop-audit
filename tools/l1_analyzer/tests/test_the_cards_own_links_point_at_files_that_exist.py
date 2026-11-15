@@ -41,9 +41,12 @@ def card_links() -> list[str]:
             for href in _HREF.findall(path.read_text())]
 
 
-@boundary
 def repo_root() -> Path:
-    """The checkout this test is running inside."""
+    """The checkout this test is running inside.
+
+    Not declared an edge. It builds a path and reads nothing, and a declaration on it
+    states an edge that is not there, which is what clause 4 reports.
+    """
     return Path(__file__).resolve().parent.parent.parent.parent
 
 

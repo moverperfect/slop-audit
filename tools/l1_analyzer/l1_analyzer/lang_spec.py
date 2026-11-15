@@ -20,8 +20,8 @@ class LangSpec(TypedDict, total=False):
     """The node-type vocabulary of one grammar. total=False: each language populates
     the subset it needs (Python has no call_recv; Rust has no field_decl_types), and
     the algorithm reads optional keys through .get(). Typing this replaces the
-    dict[str, Any] the specs used to be, so a spec typo is a type error, not a
-    KeyError at run time."""
+    dict[str, Any] would give, so a spec typo is a type error and not a KeyError at run
+    time."""
     class_types: tuple[str, ...]
     func_types: tuple[str, ...]
     assign_types: tuple[str, ...]
@@ -287,7 +287,7 @@ class LangSpec(TypedDict, total=False):
     # Which enumerator reads this language's instance state, and which reads its module
     # state. Both are now named by EVERY entry, including the two that read nothing
     # ("none"), so the dispatch tables in state_enum can subscript them. A spec that omits
-    # one used to fall through to a default, which is how a language ends up on a rule
+    # one falling through to a default, which is how a language ends up on a rule
     # nobody chose for it: silence in the table read as a decision.
     instance_enum: str
     # Where this grammar spells the DECLARATION of a piece of state: node type -> the field
@@ -723,9 +723,9 @@ LANG_SPEC: dict[str, LangSpec] = {
                           # ASKING PATH WHERE A TOOL IS, IS READING THE FILESYSTEM.
                           # `shutil.which` walks every directory on PATH and stats the
                           # candidates, which is the act `exists` and `stat` joined
-                          # this table for. It was left out as collateral when the
-                          # whole of a module was declined, and nine functions that ask
-                          # whether a toolchain is installed read as pure interior for
+                          # this table for. Declining a whole module takes it out as
+                          # collateral, and nine functions that ask whether a toolchain is
+                          # installed then read as pure interior for
                           # as long as it was. All nine are declared now.
                           "shutil.which",
                           "socket.create_connection", "socket.create_server",
@@ -1990,9 +1990,9 @@ LANG_SPEC: dict[str, LangSpec] = {
 # --------------------------------------------------------------------------
 # TypeScript follows JavaScript, and diverges only where it is declared to.
 #
-# The two tables used to be written out separately and agreed on 64 of their 70 fields. A
-# rule added to JavaScript reached TypeScript only if whoever added it remembered the
-# second copy, and nothing said whether they had. Every defect fixed in this package this
+# Written out separately, the two tables agree on 64 of their 70 fields. A rule added to
+# JavaScript then reaches TypeScript only if whoever added it remembers the second copy,
+# and nothing says whether they did. Every defect fixed in this package this
 # week was that shape: a construct read under one spelling and missed under another.
 #
 # Deriving it also settled one that had already happened. TypeScript's func_types listed

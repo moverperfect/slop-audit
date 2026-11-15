@@ -1,9 +1,9 @@
 """What a finite verdict carries beside the word "finite": how many classes, and whether
 limit testing can defeat them.
 
-`_FINITE` used to be one label, so a partition of two classes and a partition of four
-billion came out the same and the grade could not tell them apart. This module holds the
-value a reference now yields (`Reach`), the per-state roll-up of those values
+`_FINITE` as one label brings a partition of two classes and a partition of four billion
+out the same, and the grade cannot tell them apart. This module holds the value a reference
+yields (`Reach`), the per-state roll-up of those values
 (`Partition`), and nothing else. It lives beside state_bounds rather than inside it
 because state_bounds is within a hundred lines of the god-file gate this repository runs
 against its own source, and a file that trips its own audit is not an argument for the
@@ -92,9 +92,10 @@ class Partition(TypedDict):
 class Finding(TypedDict):
     """One state finding, as the partition reader receives it.
 
-    It was `dict[str, object]`, the least precise mapping the language has. Nine fields,
-    written by two builders in state_bounds and read by four modules, and every read was an
-    assumption: nothing could say whether `partition` held a partition or `line` a number.
+    Not `dict[str, object]`, the least precise mapping the language has. Nine fields,
+    written by two builders in state_bounds and read by four modules, and under the loose
+    mapping every read is an assumption: nothing says whether `partition` holds a partition
+    or `line` a number.
     Twenty-one of those reads were indexing an `object` as far as the type checker could
     tell, which is the same sentence in its own words.
 
@@ -162,7 +163,7 @@ def unmeasured(node_type: str, parent_type: str) -> Reach:
     concluded about it.
 
     It exists because a table with a fallthrough cannot tell "no rule applies" apart from
-    "the compositional rule applies". The classifier used to run off the bottom of
+    "the compositional rule applies". The classifier would otherwise run off the bottom of
     `_categorize` into `_flow`, and off the bottom of `_flow` into `output()` - and
     `output()` is a VERDICT. It says the value is handed to the caller, reaches no decision
     and costs no tests. So a walrus in a condition, a `match` subject and a comprehension
@@ -255,9 +256,9 @@ class SilenceSite(TypedDict):
 class Silence(TypedDict):
     """What the reader could not decide, over one repository.
 
-    It was a mapping of anything to anything, so the card's read of `sites` was an
+    Not a mapping of anything to anything, which would make the card's read of `sites` an
     assumption, and the card is where the silence sites are the whole report on a repository
-    that was refused a grade."""
+    refused a grade."""
     count: int
     fraction: float
     by_reason: dict[str, int]

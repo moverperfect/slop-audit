@@ -1040,9 +1040,8 @@ def test_suppressing_a_control_flow_signal_is_still_not_the_failure_this_names()
 # ---------------------------------------------------------------------------
 # 11. Trust the Contract in the Interior
 #
-# Read Python's own parser until 2026-08-27, so on any other language the analyzer said
-# nobody had decided it. The two Python cases that used to live in
-# test_the_honest_code_clauses.py are the first row of each table below.
+# Reading Python's own parser makes the analyzer say nobody decided this on any other
+# language. The two Python cases are the first row of each table below.
 #
 # The declaration has to actually fix the type. `Object`, `any`, `object` and `interface{}`
 # promise nothing, so a test against one of those is the check the declaration deliberately

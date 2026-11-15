@@ -68,8 +68,8 @@ class Dimension(TypedDict):
 # the language has: our own escape counter charged twenty-six of those in this file alone
 # once it learned to see a bare one.
 #
-# The panel comes from l1_analyzer.panel. It was declared here AND in the report, and here
-# it read `dict[str, "L1Result | object"]`, which is `dict[str, object]` written at length.
+# The panel comes from l1_analyzer.panel, and is declared neither here nor in the report.
+# `dict[str, "L1Result | object"]` is `dict[str, object]` written at length.
 Row = dict[str, object]
 
 _TEMPLATES = Path(__file__).parent / "card_templates"
@@ -107,7 +107,7 @@ CARD_COPY: dict[str, str] = {
     "scoped.why": "Docs, build and test tooling, and loose entry-point scripts are not the code under test. Everything set aside is listed so you can check it.",
     "footer.fine": "A full Slop Audit scores all 18 enterprise compliance dimensions and produces SOC 2 evidence as a byproduct. This page runs the static Layer 1 indicators only. It never executes the repo's code.",
     "footer.cli": "Run under the Slop Audit CLI: the repository's test suite was executed, so decision-space coverage (L1.19) and test determinism (L1.20) below are measured, not estimated. try.slopaudit.org runs the static Layer 1 indicators only and never executes your code.",
-    # The reason is filled in from what the harness said. It used to assert one cause for
+    # The reason is filled in from what the harness said. Asserting one cause for
     # every failure, that the harness is Python-only, which is true for Rust and Go and was
     # false for the Python repository whose report named it: there, our own coverage session
     # had collided with theirs. A reader could not tell a language we cannot run from a bug
@@ -339,9 +339,9 @@ def _honest_code(results: Panel) -> ConformityCard | None:
 def _interleaving_robustness(results: Panel) -> InterleavingRow | None:
     """The card's view of the interleaving-robustness check, or None when it did not run.
 
-    It was computed in cli.py, published into the JSON panel, and mentioned nowhere here,
-    so a Rust repository with unmodeled concurrency surface showed the finding only to a
-    reader who parses `--format json`. The section it had been written for lived on a
+    Computed in cli.py and published into the JSON panel, it has to be rendered here too,
+    or a Rust repository with unmodeled concurrency surface shows the finding only to a
+    reader who parses `--format json`. The section it was written for lived on a
     renderer with no caller outside the test suite, which has since been deleted.
 
     test_every_panel_key_is_rendered.py is the invariant that keeps the next section from
@@ -429,7 +429,7 @@ def _detail(status: str, basis: str, promiscuous: int, cover: int | None,
 def _census_note(census: Census) -> str:
     """What this repository declares that the reader never reached, on a card that GRADED.
 
-    The refusal used to fire whenever nothing was admitted, which caught this case by
+    A refusal firing whenever nothing is admitted catches this case, which caught this case by
     accident; it now fires only when the enumerator reached NOTHING this repository declares,
     so a repository with one visited binding and two hundred nothing looked at is graded.
     Those two hundred have to be said out loud on the card a reader actually gets, or relaxing
@@ -439,8 +439,8 @@ def _census_note(census: Census) -> str:
     report.unread_kinds_phrase, so this module keeps its own voice without being able to
     disagree with the measurement.
 
-    It says the count and not the cause. It used to say "our tool has not learned to read
-    those" and promise to teach it, which is three claims where the census holds one. On
+    It says the count and not the cause. "Our tool has not learned to read those", with a
+    promise to teach it, is three claims where the census holds one. On
     crates/buzz-acp on 2026-08-31 it reported 347 unread, and 204 of those were fields on a
     record nothing attaches behaviour to, whose names are never used through a receiver
     anywhere. The reader read those files and found no state held through a receiver, which
@@ -560,9 +560,9 @@ def footer_for(card: CardModel) -> str:
     The site never runs anyone's code, and says so. Otherwise every runtime row gets its own
     sentence saying whether it was measured and why, taken from what that row reported.
 
-    Two bugs live behind this, one inside the other. The footer used to name a single cause
-    for every unmeasured run, and told a Python repository the harness was Python-only on a
-    run our own coverage session had broken. Then it kept one sentence for two rows, so on a
+    Two failures sit behind this, one inside the other. A footer naming a single cause for
+    every unmeasured run tells a Python repository the harness is Python-only on a run a
+    coverage session broke. A footer keeping one sentence for two rows means that on a
     run where coverage measured and determinism did not it announced that both read n/a and
     offered the coverage measurement as the reason."""
     if not card["ran_tests"]:
@@ -714,9 +714,9 @@ class CardModel(TypedDict):
     """The published scorecard, as the two renderers read it.
 
     Thirty-eight fields, written by one return statement and read by a Markdown renderer and
-    an HTML one. It was `dict[str, object]`, so every read was an assumption: nothing could
-    say whether `culprits` was a list or `grade_pct` a number, and twenty of those reads were
-    indexing an `object` as far as the checker could see. A field renamed in the builder and
+    an HTML one. Not `dict[str, object]`, which makes every read an assumption: nothing
+    says whether `culprits` is a list or `grade_pct` a number, and twenty of those reads
+    index an `object` as far as the checker can see. A field renamed in the builder and
     not in a renderer is a KeyError on the line that prints it, on the run that publishes the
     measurement.
 
@@ -792,8 +792,8 @@ def build_card(slug: str, lang: str, results: Panel, ran_tests: bool,
     # only ever ask for a value that either may hold.
     pc: Row = dict(path_cover) if path_cover else {}
     # The path-cover figure is coverage of the ENUMERATED state, so on an ungraded card it
-    # would be a precise number standing next to a refusal to give one. It was the worst part
-    # of the defect: "1,080 runs cover them all" is a coverage claim over an empty set.
+    # would be a precise number standing next to a refusal to give one: "1,080 runs cover
+    # them all" is a coverage claim over an empty set.
     cover = _int(pc.get("value")) if status != "na" else None
     culprits, culprits_more = _culprits(l18b, status, g["coarse"])
     promiscuous = counts.get("promiscuous", 0)
@@ -804,10 +804,10 @@ def build_card(slug: str, lang: str, results: Panel, ran_tests: bool,
     # which. The site (ran_tests=False) is a third case: it never runs code at all.
     l20 = results.get("L1.20")
     tests_measured = ran_tests and isinstance(l20, dict) and str(l20["band"]) != "n/a"
-    # Taken from the harness, never chosen here. The footer used to name one cause for every
-    # unmeasured run and got it wrong on the first repository that reported it.
+    # Taken from the harness, never chosen here. A footer naming one cause for every
+    # unmeasured run gets it wrong on the first repository that reports one.
     # One row per runtime check, each carrying what it reported. Taken from the row, never
-    # chosen here: the footer used to speak for both rows with one sentence and one cause.
+    # chosen here: one footer sentence cannot speak for both rows.
     runtime_rows: list[RuntimeRow] = [
         {"code": code,
          "measured": isinstance(row, dict) and str(row.get("band")) != "n/a",

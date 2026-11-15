@@ -61,9 +61,10 @@ from l1_analyzer import pytest_trace
 
 def test_the_shared_coverage_verdict_names_the_timeout_it_was_given():
     said = pytest_trace.coverage_verdict(
+        said="",
         covered=None, total=None, returncode=124, timeout_seconds=300.0,
         no_report="no report", nothing_to_cover="nothing", how="branches",
-        toolchain="python3")
+        toolchain="python3", lines=None, a_test_ran=True)
     assert "300s" in said["details"]
     assert "--timeout" in said["details"]
 
@@ -83,9 +84,10 @@ def test_a_verdict_that_did_not_time_out_says_nothing_about_the_flag():
     """A note on every result is one a reader learns to skip, which is how the one that
     mattered would be missed. It speaks only when the timeout is the reason."""
     said = pytest_trace.coverage_verdict(
+        said="",
         covered=8, total=10, returncode=0, timeout_seconds=300.0,
         no_report="no report", nothing_to_cover="nothing", how="branches",
-        toolchain="python3")
+        toolchain="python3", lines=None, a_test_ran=True)
     assert "--timeout" not in said["details"]
 
 

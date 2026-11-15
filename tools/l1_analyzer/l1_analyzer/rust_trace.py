@@ -58,9 +58,9 @@ class Entry(TypedDict, total=False):
 class Uncovered(TypedDict):
     """What a coverage run found, or why it found nothing.
 
-    Three fields and every one is read. It was declared as a mapping of names to sets of
-    line numbers, which is what only ONE of the three holds: `measured` is a yes or no and
-    `reason` is a sentence, so two of the three fields disagreed with the declaration above
+    Three fields and every one is read. A mapping of names to sets of line numbers is what
+    only ONE of the three holds: `measured` is a yes or no and `reason` is a sentence, so
+    two of the three fields would disagree with the declaration above
     them at every site that built one.
 
     `files` is absent on the single-module reading and `uncovered_lines` on the whole-repo

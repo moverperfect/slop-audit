@@ -121,7 +121,7 @@ def _branches(src: bytes, fn_body: Node) -> list[RustBranch]:
 
     # An explicit stack, because this walk refuses to enter a nested function rather than
     # reading every node, which is the one thing `ts_nodes.descendants` cannot be asked for.
-    # It recursed until 2026-09-05, and parse-tree depth is set by the function being read.
+    # Iteration rather than recursion: parse-tree depth is set by the function being read.
     stack = list(reversed(fn_body.named_children))
     while stack:
         n = stack.pop()

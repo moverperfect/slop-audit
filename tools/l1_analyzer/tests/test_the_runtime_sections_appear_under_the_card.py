@@ -5,9 +5,9 @@ looking for a race, and the proof loop, which writes a test for a gap and keeps 
 it fails against the code as written. Neither runs by default, so both are appended under
 the card rather than being part of it.
 
-Nothing could read this until 2026-08-31, because it was eleven lines of printing inside
-the argument reader and asking what a confirmed race renders as meant running a whole audit
-with a thread checker installed. Four of the reader's unexercised branches were these
+Eleven lines of printing inside the argument reader cannot be read here at all, because
+asking what a confirmed race renders as would mean running a whole audit with a thread
+checker installed. Four of the reader's unexercised branches are these
 lines. That is the reader being unreadable, not the sections being untested.
 
 The empty case is the one that matters most. A heading over no findings reads as a checker

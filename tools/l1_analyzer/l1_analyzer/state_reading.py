@@ -27,16 +27,16 @@ class StateReading(TypedDict):
     assumption: the result was handed over as a mapping of anything to anything, so nothing
     could say whether `findings` was a list or `counts` a table."""
 
-    # The word a card prints beside the number. It was written on every reading and named
-    # nowhere, so the field the card reads first was the field nothing described.
+    # The word a card prints beside the number. Written on every reading and named nowhere,
+    # the field the card reads first is the field nothing describes.
     verdict: str
     value: float | int | str
     band: str
     counts: dict[str, int]
     coverage: object
-    # A number when the meter ran, and ABSENT when it did not. It was declared a number and
-    # the refusal wrote the string "n/a" into it, so the one field that says whether this
-    # reading happened at all held two types and the reader had to ask which it got. The
+    # A number when the meter ran, and ABSENT when it did not. Declared a number while the
+    # refusal writes the string "n/a" into it, the one field that says whether this reading
+    # happened at all holds two types and the reader has to ask which it got. The
     # reader's own docstring said so: "may be absent or n/a, which is a fact about the data
     # rather than about the contract." It is a fact about the contract, and this is it.
     resolvable_fraction: NotRequired[float]

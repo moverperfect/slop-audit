@@ -153,15 +153,15 @@ def test_a_suite_that_never_executed_is_not_a_suite_that_failed():
 
 
 def test_a_short_list_is_banded_on_what_it_holds():
-    """This test asserted the opposite until 2026-09-01, and the rule it held is gone.
+    """Go does not refuse a list shorter than the number of runs requested.
 
-    Go used to refuse a list shorter than the number of runs requested, on the argument that
-    a fraction over runs never made is absent rather than bad. The check could never fire.
-    Its only caller stops early on exactly the two cases the loop already refuses, so a short
-    list always carried the refusal that shortened it, and this test reached the branch by
-    handing the verdict a state the caller cannot produce.
+    Refusing it, on the argument that a fraction over runs never made is absent rather than
+    bad, is a check that can never fire. Its only caller stops early on exactly the two
+    cases the loop already refuses, so a short list always carries the refusal that
+    shortened it, and reaching the branch means handing the verdict a state the caller
+    cannot produce.
 
-    What is left is the rule every language shares: the denominator is the outcomes handed
+    The rule is the one every language shares: the denominator is the outcomes handed
     over. Two clean runs are two clean runs, and the count says two."""
     r = go_trace._determinism_verdict([_clean(1), _clean(2)], "go1.24.0", 300.0)
     assert r["value"] == "2/2"

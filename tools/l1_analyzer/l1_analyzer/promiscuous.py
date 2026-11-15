@@ -79,6 +79,31 @@ class Promiscuity(TypedDict):
 
 # Four languages, because Paper A draws four. The analyzer reads nine, and the other five get
 # an explicit refusal rather than a number from a rule nobody wrote for them.
+# How each language spells a call, and whether it declares the receiver's type. The amendment
+# of 2026-11-05 names these: Python and TypeScript spell a call `call_expression`, Java spells
+# it `method_invocation` and C# `invocation_expression`. Java and C# declare the receiver's
+# type, so nearly every call there resolves to a class; Python and TypeScript do not, so a
+# call to `save` matches every method named `save` in the repository and the count runs high.
+# Both counts are reported separately, so a reviewer who distrusts the name-only figure can
+# drop it rather than drop the column.
+class CallSpelling(TypedDict):
+    """How one language spells a call, and whether the call site declares the receiver's type.
+
+    A TypedDict rather than a dict of object, because the loose mapping made `nodes` an
+    `object` and the tuple() around it needed a type: ignore, which the gate refused and was
+    right to: the escape hid that nothing had checked the shape of this table.
+    """
+    nodes: tuple[str, ...]
+    declares_receiver: bool
+
+
+CALLS: dict[str, CallSpelling] = {
+    "java": {"nodes": ("method_invocation",), "declares_receiver": True},
+    "csharp": {"nodes": ("invocation_expression",), "declares_receiver": True},
+    "typescript": {"nodes": ("call_expression",), "declares_receiver": False},
+    "python": {"nodes": ("call",), "declares_receiver": False},
+}
+
 PROMISCUITY: dict[str, Promiscuity] = {
     "java": {
         "fields": ("field_declaration",),
@@ -373,6 +398,57 @@ class Reading(TypedDict):
     classes: int
     promiscuous_classes: int
     access_control_rule: str
+    # Promised by the amendment of 2026-11-05 and absent until 2026-11-10. Never used to
+    # decide whether a class qualifies; reported so a reviewer can see whether the
+    # repository calls the classes counted.
+    mutator_calls_by_type: int
+    mutator_calls_by_name: int
+
+
+def _called_name(node: Node) -> str:
+    """The method name a call node names, or "" when the shape is one this does not read.
+
+    A bare `save(x)` names a function and not a method, so it is skipped: the amendment counts
+    the places that call a class's public method, and a call with no receiver reaches no class.
+    """
+    callee = node.child_by_field_name("function") or node.child_by_field_name("name")
+    if callee is None:
+        return ""
+    if callee.type in ("field_access", "attribute", "member_access_expression",
+                       "member_expression"):
+        part = (callee.child_by_field_name("field") or callee.child_by_field_name("attribute")
+                or callee.child_by_field_name("name") or callee.child_by_field_name("property"))
+        return text_of(part)
+    # Java puts the method name on the invocation itself and the receiver beside it.
+    if node.type == "method_invocation":
+        return text_of(node.child_by_field_name("name"))
+    return ""
+
+
+def _call_sites(roots: list[tuple[Node, str]], lang: str,
+                mutators: frozenset[str]) -> tuple[int, int]:
+    """(resolved by receiver type, matched by name alone) calls to any public mutator.
+
+    The amendment of 2026-11-05 undertakes to report this and states that it never gates:
+    a class counts as promiscuous whether or not anything calls its public methods today,
+    because a programmer can add a caller tomorrow. The figure exists so a reviewer can see
+    whether the repository uses the classes we counted.
+
+    The split is by language rather than by call, because the fact that decides it is a
+    property of the language: Java and C# declare the receiver's type at the call site and
+    Python and TypeScript do not. Reporting one pooled number would hide that the Python and
+    TypeScript figures are upper bounds.
+    """
+    spelling = CALLS.get(lang)
+    if spelling is None or not mutators:
+        return 0, 0
+    nodes = spelling["nodes"]
+    hits = 0
+    for root, _rel in roots:
+        for node in _deep_nodes(root, nodes):
+            if _called_name(node) in mutators:
+                hits += 1
+    return (hits, 0) if spelling["declares_receiver"] else (0, hits)
 
 
 def promiscuous_state(repo: Path, lang: str) -> Reading | str:
@@ -398,6 +474,9 @@ def promiscuous_state(repo: Path, lang: str) -> Reading | str:
     unbounded = [r for r in promiscuous if any(m["unbounded"] for m in r["mutators"])]
     written = frozenset().union(*(r["written"] for r in promiscuous)) if promiscuous else frozenset()
     touching, functions = _functions_touching(roots, lang, cfg, written)
+    # Every public mutator the promiscuous classes expose, by name, for the call count.
+    named = frozenset(m["name"] for r in promiscuous for m in r["mutators"] if m["name"])
+    by_type, by_name = _call_sites(roots, lang, named)
     return {
         "promiscuous_class_pct": round(len(promiscuous) / len(readings) * 100, 1),
         "median_mutators": round(statistics.median(counts), 1) if counts else 0.0,
@@ -406,4 +485,6 @@ def promiscuous_state(repo: Path, lang: str) -> Reading | str:
         "classes": len(readings),
         "promiscuous_classes": len(promiscuous),
         "access_control_rule": PROMISCUITY[lang]["rule"],
+        "mutator_calls_by_type": by_type,
+        "mutator_calls_by_name": by_name,
     }

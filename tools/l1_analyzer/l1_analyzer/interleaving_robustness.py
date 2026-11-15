@@ -5,13 +5,12 @@ which of that surface a model checker actually exercises (loom / shuttle in Rust
 Surface that no model touches is unmodeled: the interleavings its invariants depend on
 are never forced in testing, so a green suite says nothing about them.
 
-This check was called `schedule_silence` until 2026-08-15, and the rename is not
-cosmetic. "Silence" is the instrument's word for what the analyzer could not read,
-reported beside the grade and never inside it (see `state_partition.silence_summary`).
-This meter measures something else entirely: it reads its input fine and reports what
-the target's own model checkers do not exercise. One word naming two measurements is
-how a reader comes to believe a coverage-disclosure number is a concurrency result, so
-the concurrency check took a name that says what it measures.
+The name of this check deliberately avoids the word "silence". Silence is the
+instrument's word for what the analyzer could not read, reported beside the grade and
+never inside it (see `state_partition.silence_summary`). This meter measures something
+else entirely: it reads its input fine and reports what the target's own model checkers
+do not exercise. One word naming two measurements is how a reader comes to believe a
+coverage-disclosure number is a concurrency result.
 
 Honesty, stated plainly because Rust reviewers will check:
   - Measures model PRESENCE, not model ADEQUACY. "unmodeled" (no model touches this
@@ -40,10 +39,9 @@ from l1_analyzer.scope import WHOLE_REPO
 # What marks a file as carrying a concurrency model in Rust.
 _MODEL_MARKERS = re.compile(r"cfg\((?:loom|shuttle)\)|\b(?:loom|shuttle)::")
 
-# The verdict vocabulary. UNMODELED replaced "schedule-silent" in the same rename that
-# moved the check off the word "silence": a verdict string is panel output a reader sees,
-# so leaving the old word inside a renamed check would have kept the collision alive in
-# the one place the reader actually looks.
+# The verdict vocabulary, and it keeps the word "silence" out for the same reason the
+# check does. A verdict string is panel output a reader sees, so the collision would do
+# its damage in the one place the reader actually looks.
 UNMODELED = "unmodeled"
 MODELED = "modeled"
 CLEAN = "clean"

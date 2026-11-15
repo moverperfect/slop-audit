@@ -90,9 +90,9 @@ def write_key_bound(refs: list[Node], sp: LangSpec, closed_sets: dict[str, int |
     when nothing bounds them.
 
     This is the rule the classifier had no way to express, and its absence was a false
-    proof rather than a missed refinement. Every reference used to be judged alone, so a
-    read with an open key reported the state provably unbounded even when every write
-    into it went through a two-member frozenset. A read cannot observe a cell no write
+    proof rather than a missed refinement. Judging every reference alone makes a read with
+    an open key report the state provably unbounded even when every write into it goes
+    through a two-member frozenset. A read cannot observe a cell no write
     created, so the write side is what bounds the state and the read side never was.
 
     None means the rule declines, not that the state is fine: a state with no subscript

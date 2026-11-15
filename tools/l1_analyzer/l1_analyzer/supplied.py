@@ -29,14 +29,30 @@ quietly measuring something else.
 **A tool that cannot be fetched is this harness's fault and says so.** One failed download is
 not seventy-five projects with untested code, and a reason that blames the project sends a
 reader to configure something that was never missing.
+
+**And every write here is published atomically, because this cache is shared.** One directory
+per tool and version serves every language reader and every repository measured beside it, so
+two measurements running at once both ask for the same tool at the same time. Until 2026-11-12
+both functions below treated a write in progress as a write that had finished: `fetched`
+returned the path as soon as the file existed, while another run was still inside
+`write_bytes`, and `unpacked` skipped extraction as soon as the directory held one entry,
+while another run was still inside `extractall`. The second run then got a truncated archive
+or a directory missing the folder it wanted, and the refusal it produced named the tool or the
+project rather than the race. So each write lands in a private temporary path and is renamed
+into place in one step, and a reader only ever sees a finished copy. The Java lane found the
+same shape in a Gradle init script on the same day, with the same cause: a shared cache and a
+write nobody made atomic.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
+import tarfile
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -63,6 +79,15 @@ def _digest(payload: bytes, algorithm: str) -> str:
     pinned and the comparison is made in that form rather than converted."""
     if algorithm == "sha1":
         return hashlib.sha1(payload).hexdigest()
+    # sha256, because that is how openjdk/jdk publishes the boot JDK its own build needs. A
+    # build of OpenJDK n needs a JDK of n-1 to compile it, which is newer than any release a
+    # Linux distribution carries, and `make/conf/github-actions.conf` names the archive and
+    # its sha256 for five platforms, so fetching it is reading a dependency the project
+    # declares. Without this name `fetched` raises, and openjdk/jdk's install read "this
+    # project declares its boot JDK with a sha256 digest and this harness cannot check one"
+    # on 2026-11-13.
+    if algorithm == "sha256":
+        return hashlib.sha256(payload).hexdigest()
     if algorithm == "sha512-base64":
         import base64
         return base64.b64encode(hashlib.sha512(payload).digest()).decode()
@@ -78,7 +103,12 @@ def fetched(url: str, into: Path, expected: str, algorithm: str) -> Path | str:
     jar 300 times.
 
     The digest is checked before the file is written, so a download whose bytes do not match
-    leaves nothing behind for the next run to trust."""
+    leaves nothing behind for the next run to trust.
+
+    The bytes go to a private name beside the destination and are renamed onto it, which is one
+    step on this filesystem. A reader that finds the file therefore finds all of it, where
+    before it could find the first few megabytes of another run's download and hand that to
+    `unpacked`, which reported a bad zip."""
     if into.exists():
         return into
     try:
@@ -91,7 +121,13 @@ def fetched(url: str, into: Path, expected: str, algorithm: str) -> Path | str:
         return (f"{url} does not match the digest pinned for it "
                 f"(got {got}, expected {expected})")
     into.parent.mkdir(parents=True, exist_ok=True)
-    into.write_bytes(payload)
+    partial = into.with_name(f"{into.name}.{uuid.uuid4().hex}.partial")
+    try:
+        partial.write_bytes(payload)
+        os.replace(partial, into)
+    except OSError as exc:
+        partial.unlink(missing_ok=True)
+        return f"{url} could not be written to {into} ({exc})"
     return into
 
 
@@ -111,16 +147,40 @@ def unpacked(archive: Path, into: Path, inside: str) -> Path | str:
     directory it was given is the one thing an extraction must not permit, whoever published
     it."""
     wanted = into / inside
-    if not (into.is_dir() and any(into.iterdir())):
+    if not wanted.is_dir():
+        building = into.with_name(f"{into.name}.{uuid.uuid4().hex}.building")
         try:
-            with zipfile.ZipFile(archive) as bundle:
-                for member in bundle.namelist():
-                    target = (into / member).resolve()
-                    if into.resolve() not in target.parents and target != into.resolve():
-                        return (f"{archive.name} holds a member that writes outside the "
-                                f"directory: {member}")
-                bundle.extractall(into)
-        except (OSError, zipfile.BadZipFile) as exc:
+            if archive.name.endswith((".tar.gz", ".tgz")):
+                # A gzipped tarball, because that is how every JDK vendor publishes one for
+                # Linux and macOS, and openjdk/jdk's own CI configuration names such an
+                # archive as the boot JDK its build needs. `filter="data"` is tarfile's own
+                # refusal of a member with an absolute path, a `..` component, a device node
+                # or a link that leaves the destination, which is the check the zip arm below
+                # makes by hand; it is the default from Python 3.14 and is named here so the
+                # behaviour is the same on 3.12 and 3.13. Without this arm the boot JDK came
+                # back as "openjdk-27_linux-x64_bin.tar.gz could not be unpacked (File is not
+                # a zip file)", measured 2026-11-13.
+                with tarfile.open(archive) as tarball:
+                    tarball.extractall(building, filter="data")
+            else:
+                with zipfile.ZipFile(archive) as bundle:
+                    for member in bundle.namelist():
+                        target = (building / member).resolve()
+                        if (building.resolve() not in target.parents
+                                and target != building.resolve()):
+                            return (f"{archive.name} holds a member that writes outside the "
+                                    f"directory: {member}")
+                    bundle.extractall(building)
+            # One step, and the loser of a race keeps the winner's copy. `os.replace` of a
+            # directory onto a directory that already holds files is refused by the operating
+            # system, which is exactly the answer wanted: another run published first, its
+            # copy came from the same pinned bytes, and this one throws its own away.
+            try:
+                os.replace(building, into)
+            except OSError:
+                shutil.rmtree(building, ignore_errors=True)
+        except (OSError, tarfile.TarError, zipfile.BadZipFile) as exc:
+            shutil.rmtree(building, ignore_errors=True)
             return f"{archive.name} could not be unpacked ({exc})"
     if not wanted.is_dir():
         return f"{archive.name} carries no {inside} directory"

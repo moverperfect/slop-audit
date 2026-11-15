@@ -21,6 +21,7 @@ from l1_analyzer import (
     git_indicators,
     indicators,
     interleaving_robustness,
+    node_version,
     prove,
     thread_surface,
 )
@@ -56,7 +57,7 @@ def _selected_indicators(given: str) -> frozenset[str] | None:
     asked = frozenset(part.strip() for part in given.split(",") if part.strip())
     unknown = sorted(asked - INDICATORS)
     if unknown or not asked:
-        # The refusal is RETURNED, not printed. It was printed here, which put output in a
+        # The refusal is RETURNED, not printed. Printing it here would put output in a
         # function whose whole job is to decide, so the deciding could not be checked
         # without capturing stdout. The caller at the edge prints it and exits 2.
         raise Refused(
@@ -85,9 +86,9 @@ class Refused(Exception):
 # NO_SCANNER is "n/a", so the two cases arrive here as one string and the third branch could
 # never fire. That collision is real and is filed separately; it is not repaired by a default
 # that hides it.
-# The absent-verdict case, named so it stops colliding with NO_SCANNER. Both used to be
-# the bare string "n/a": thread_surface says "n/a" for a language it has no scanner for,
-# and `_verdict_of` said "n/a" for a panel entry carrying no verdict at all. The gate then
+# The absent-verdict case, named so it does not collide with NO_SCANNER. The bare string
+# "n/a" serves both: thread_surface says "n/a" for a language it has no scanner for, and
+# `_verdict_of` would say "n/a" for a panel entry carrying no verdict at all. The gate then
 # told an adopter their language has no scanner when what happened was that the meter
 # returned nothing, which sends them looking for a scanner that exists.
 #
@@ -121,9 +122,9 @@ def _stress_in(work: str, timeout: float) -> Callable[[str], prove.RunResult]:
     """A runner pinned to one proof's own directory.
 
     The loop rebinds the directory every turn, so a runner reading it from the enclosing
-    scope would run every proof in the last one's. It was a lambda with a default parameter
-    standing in for that binding, which is a real reason spelled as a trick: nothing could
-    say what the default was or what it held."""
+    scope would run every proof in the last one's. A lambda with a default parameter would
+    stand in for that binding, which is a real reason spelled as a trick: nothing says what
+    the default is or what it holds."""
     def run(test: str) -> prove.RunResult:
         return prove.write_crate_and_stress(test, work, 100, timeout)
     return run
@@ -136,15 +137,15 @@ def _run_prove(repo: Path, lang: str, thread_surface_result: object, prove_max: 
     """Locate -> generate -> run -> retain over the review-tier findings. Deterministic
     locate; the model only fills a located gap; the execution gate keeps only what fires.
 
-    Not declared an edge, and the declaration it used to carry was the reason clause 4 grew
+    Not declared an edge, and the declaration it would carry is the reason clause 4 grew
     its second half. This function takes the thread-safety surface and hands back a prove
     summary: it received the domain's data, decided about it, and returned the decision. The
     real edges are below it, in `prove.generate` and `prove.write_crate_and_stress`, which is
     where the money is spent and the crate is built.
 
-    `work_root` is made by the caller for the same reason. It was the one piece of I/O this
-    function did on its own account, and it was the whole of what the declaration was true
-    about.
+    `work_root` is made by the caller for the same reason. Making it here would be the one
+    piece of I/O this function does on its own account, and the whole of what its
+    declaration would then be true about.
 
     THE THREE COLLABORATORS ARE REQUIRED, since 2026-08-31. This reached into the prove
     module for the generator, the crate builder and the answer to whether a key is present,
@@ -191,10 +192,10 @@ def _run_prove(repo: Path, lang: str, thread_surface_result: object, prove_max: 
 def _sweep_verdict(outcomes: list[prove.ProofRecord], demonstrated: int) -> str:
     """One word for the whole sweep, and there are four situations, not two.
 
-    It said "demonstrated" or "none" until 2026-08-31, and "none" covered three of them: a
-    surface with nothing worth proving, a set of proofs that ran clean, and a set where no
-    crate ever built. The first and the third measured nothing at all, and reporting them
-    the same as the second turns "we did not check" into "we checked and found no race".
+    "demonstrated" or "none" would cover three of them with one word: a surface with
+    nothing worth proving, a set of proofs that ran clean, and a set where no crate ever
+    built. The first and the third measure nothing at all, and reporting them the same as
+    the second turns "we did not check" into "we checked and found no race".
     That is the vacuous affirmative this tool reports against other people's code, and it
     was on our own summary line. Filed as slop-audit-nn6 and fixed the same day.
 
@@ -461,9 +462,9 @@ def build_stamp(directory: str) -> str:
 def runtime_sections(results: Panel) -> str:
     """The race and proof sections, appended under the card, or nothing when neither ran.
 
-    Lifted out of `main` on 2026-08-31. It was eleven lines of printing inside the argument
-    reader, and nothing could ask what a confirmed race renders as without running an audit
-    with a thread checker installed. Four of the reader's unexercised branches were these
+    Lifted out of `main`. As eleven lines of printing inside the argument reader, nothing
+    can ask what a confirmed race renders as without running an audit with a thread checker
+    installed. Four of the reader's unexercised branches are these
     lines, which is the reader being unreadable rather than untested.
 
     Empty rather than a heading with nothing under it. These two sections come from running
@@ -502,9 +503,9 @@ def run() -> int:
     callable with none. That is this, and it is one line: it reads the process arguments
     and hands them to `main`, which now requires them.
 
-    `main(argv=None)` used to be that callable itself, and the default meant every other
-    caller could omit the argument too, so nothing distinguished a caller who meant the
-    process arguments from one who forgot to say."""
+    `main(argv=None)` cannot be that callable, because the default lets every other caller
+    omit the argument too, and then nothing distinguishes a caller who means the process
+    arguments from one who forgot to say."""
     return main(sys.argv[1:])
 
 
@@ -819,6 +820,17 @@ FLAGS: tuple[tuple[list[str], Flag], ...] = (
              "and concurrency layer - the way try.slopaudit.org renders it) as "
              "<slug>.md and <slug>.html into DIR (default the current directory).",
      }),
+    (["--node-for"], {
+     "default": None,
+     "metavar": "PATH",
+     "help": "Print, as JSON, which Node this harness would run the checkout at PATH "
+             "under: the bin directory, the version, the pin, the file that declared "
+             "it, and the reason when this machine cannot answer the pin. Runs no "
+             "suite and measures nothing. It exists so that a caller which cannot "
+             "import this package - the panel driver, whose environment has no "
+             "l1_analyzer - can ask the one owner of that rule instead of keeping a "
+             "second copy of it that disagrees.",
+     }),
 )
 
 
@@ -859,7 +871,7 @@ def main(argv: list[str] | None) -> int:
         # twenty indicators have nothing to say about which function is silent.
         if len(args.facets) < 2:
             parser.error("--facets takes a module and at least one test file")
-        # Checked here, at the boundary, because a path that is not there used to reach the
+        # Checked here, at the boundary, because a path that is not there reaching the
         # reader and come back as a stack trace.
         missing = [p for p in args.facets if not Path(p).is_file()]
         if missing:
@@ -872,6 +884,17 @@ def main(argv: list[str] | None) -> int:
         # Before every path check: it answers a question about the tool rather than about a
         # tree, so requiring a repository would ask for something the answer never uses.
         print(f"slop-audit-l1 {version()}")
+        return 0
+
+    if args.node_for:
+        # Before the repository checks and before --format is defaulted: this is a query
+        # about one checkout's version pin, it runs nothing, and the twenty indicators have
+        # nothing to say about it. The output is JSON whatever --format asks for, because
+        # the only caller is another program.
+        where = Path(args.node_for)
+        if not where.is_dir():
+            parser.error(f"--node-for needs a directory that exists: {args.node_for}")
+        print(json.dumps(node_version.as_data(node_version.for_manifest(where))))
         return 0
 
     if args.honest_code:
@@ -910,7 +933,7 @@ def main(argv: list[str] | None) -> int:
                              "plain_explanation": why}, args.format)
 
     # The analyzer audits a repository (a directory), not a single file: the git, config,
-    # coverage, and test-run steps all operate on a tree. A file argument used to reach the
+    # coverage, and test-run steps all operate on a tree. A file argument reaching the
     # coverage runner and crash with a stack trace; give a clear message instead.
     if not args.repo.exists():
         print(f"error: path does not exist: {args.repo}", file=sys.stderr)
@@ -923,10 +946,10 @@ def main(argv: list[str] | None) -> int:
         return _run_gate(args.repo, args.lang, args.max_type_escapes,
                          args.max_thread_exposed, args.max_honest_code)
 
-    # The panel, by its own declaration. It was `dict[str, object]` with a comment saying a
+    # The panel, by its own declaration. Not `dict[str, object]` with a comment saying a
     # reader must narrow before use, which is the instruction a record replaces: the rows
     # are known, every one is produced by a function that declares what it returns, and the
-    # narrowing was thirty-odd unchecked reads spread across this file and the two
+    # narrowing is thirty-odd unchecked reads spread across this file and the two
     # renderers.
     results: Panel = {}
 
@@ -953,7 +976,7 @@ def main(argv: list[str] | None) -> int:
     # silence, which this instrument reserves for what the analyzer could not read.
     #
     # BEFORE the source pass, because the source pass ends by running the project's suite
-    # and a suite writes into the tree it runs in. It used to sit after, which made it the
+    # and a suite writes into the tree it runs in. Sitting after makes it the
     # one static reading in the panel taken from a tree a run had changed. The language is
     # settled by detection here rather than read off a panel that does not exist yet, which
     # is what `_audited_language` does when no source pass has run.

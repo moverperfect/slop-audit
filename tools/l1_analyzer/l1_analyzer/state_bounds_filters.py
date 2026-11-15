@@ -355,8 +355,7 @@ def _result_invariant(attr: str, refs: list[Node], sp: LangSpec) -> bool | None:
     The caller compares against False rather than truthiness, so behaviour is unchanged:
     an attribute nobody gates on presence does not have presence deciding its answer, and
     this guard is right not to block it. What changed is that the answer says which of the
-    two it is. empty_input.feature stated this in 2026-08-15 and had no step definitions
-    to enforce it until 2026-08-18."""
+    two it is. empty_input.feature states this and its step definitions enforce it."""
     gated = {_enclosing_function(r, sp) for r in refs if reads.is_presence_test(r, sp)}
     if not any(fn is not None for fn in gated):
         return None                      # no presence test to examine: the question does not apply
@@ -923,7 +922,7 @@ def is_false_positive(key: str, refs: list[Node], verdict: str, sp: LangSpec) ->
     # decides nothing, and unbounded data that never reaches a branch does not bound
     # testability. One line, and vocabulary-driven since it was written.
     #
-    # It was Python-only until 2026-08-31 and the record of why is in
+    # Serving every language rests on the record in
     # test_carried_value_serves_every_language.py: it is sound only behind the open-key guard,
     # that guard needed the method spelling of a keyed read as well as the subscript one,
     # and with both of those Ruby's conditional-assignment cache still cleared. The first

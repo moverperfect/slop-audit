@@ -76,8 +76,8 @@ class Site(TypedDict, total=False):
     the category that names it. Neither is present on the other, because inventing the
     missing one would be a blank nobody measured.
 
-    It was `dict[str, object]`. Both line numbers were read back and added to, which was an
-    assumption on a line that runs on every audit."""
+    Not `dict[str, object]`. Both line numbers are read back and added to, so the loose
+    mapping makes an assumption on a line that runs on every audit."""
 
     file: str
     name: str
@@ -147,8 +147,8 @@ _TERMINATORS: dict[str, frozenset[str]] = {
 # siblings that actually follow a terminator inside one of that language's _BLOCK_TYPES nodes,
 # and fails on any row entry that never turns up. A type that cannot occupy the position
 # cannot spare anything, and a row of such types reads as protection while doing nothing.
-# Fifteen of the sixteen jump-target names here did exactly that until 2026-08-16, under a
-# justification (libuv, below) that describes one language.
+# The libuv justification below describes one language, and a row of names carried on that
+# justification alone is protection for fifteen languages that cannot use it.
 #
 # WHY THE JUMP-TARGET NAMES WENT. A `case` below a `return` is entered from the switch, not
 # from the statement above, so it must be spared - but only C spells a switch body with the
@@ -305,7 +305,7 @@ def _has_module_level_call(body: str) -> bool:
 def _runnable_islands(repo: Path, islands: frozenset[str], production_files: frozenset[str]) -> frozenset[str]:
     """The island modules that can actually be RUN, so their module level executes.
 
-    A walk. Both decisions it used to make inline are functions below that touch nothing:
+    A walk. Both of its decisions are functions below that touch nothing:
     which console scripts a manifest declares, and whether a module's own text says somebody
     can run it.
 

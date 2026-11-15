@@ -44,11 +44,20 @@ def test_the_answer_is_handed_in_rather_than_reached_for():
 
 
 def test_the_flag_reaches_the_command():
-    source = pathlib.Path(pytest_trace.__file__).read_text()
-    invocation = source[source.index('"coverage", "run"'):]
-    invocation = invocation[:invocation.index("])")]
-    assert "_stop_their_coverage(" in invocation, invocation
-    assert "no:cacheprovider" in invocation, "the two collision fixes drifted apart"
+    """Both collision fixes reach the command, asserted against the arguments rather than
+    against the source text that spells them.
+
+    This read `decision_space_coverage`'s source between `"coverage", "run"` and the first
+    `])`, which held while the flags were written inline there. L1.19 and L1.20 each had
+    their own inline list, and only L1.19 ever gained --continue-on-collection-errors,
+    --import-mode=importlib and --no-cov, which is the cause under 36 of the 59 Python
+    determinism refusals. Both indicators now build their arguments from one function, so the
+    drift this test guarded against cannot happen, and satisfying it as written would mean
+    putting the literals back inline and undoing the repair.
+    """
+    arguments = pytest_trace.pytest_arguments(True)
+    assert "--no-cov" in arguments
+    assert "no:cacheprovider" in arguments, "the two collision fixes drifted apart"
 
 
 @pytest.mark.parametrize("output", [

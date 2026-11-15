@@ -68,8 +68,8 @@ SILENCE_FLOOR = 0.52
 # THE GAP IS AN EMPTY REACHABLE DENOMINATOR, AND NO FRACTIONAL BOUND IS SET. That is the
 # measurement result, not an omission.
 #
-# The threshold used to be zero admitted against declared, and that conflated two opposite
-# facts, because no rule existing and every rule saying no both produce zero. `struct Store
+# The threshold is not zero admitted against declared, which conflates two opposite facts,
+# because no rule existing and every rule saying no both produce zero. `struct Store
 # { int cache[256]; }` in C declares one field and admits none, and the C enumerator has no
 # field rule at all, so refusing is right. The analyzer package in this repository declares
 # 480 and admits none, of which 231 are TypedDict bodies and 249 are all-caps module
@@ -83,15 +83,13 @@ SILENCE_FLOOR = 0.52
 # over ten Python trees - and it moves nothing, because shrinking a denominator never turns
 # an admitted count of zero into anything else.
 #
-# It was `reachable` until 2026-08-16, a count of declarations whose KIND the enumerator had
-# a rule for, taken from one fixture per (language, kind). Three pairs came back with no rule
-# - a C struct field, a C# auto-property, a name bound in a Python class body - and then
-# `record_state` taught the classifier all three, every pair measured readable, `reachable`
-# equalled `declared` on every repository, and this branch became dead code. A kind is not a
-# property of a repository: a C struct used in the file that declares it is read and the same
+# Not `reachable`, a count of declarations whose KIND the enumerator has a rule for, taken
+# from one fixture per (language, kind). Once the classifier knows every kind, that count
+# equals `declared` on every repository and the branch it guards is dead code. A kind is
+# not a property of a repository: a C struct used in the file that declares it is read and the same
 # kind in a header is not, and a Rust or Go field no method touches was never looked at at
 # all. Measured over the sixteen trees below, `visited` reaches zero on none of them, so the
-# correction refuses nothing that used to grade.
+# correction refuses nothing that graded before.
 #
 # admitted/declared over the same seventeen trees the silence floor
 # was measured on (the six pinned corpus repositories, this repository, the analyzer package,
@@ -154,9 +152,9 @@ UNORDERED_CLASS_BOUND: int | None = None
 # indicator's row. Both were written `dict`, which means dict[Any, Any], and our own escape
 # counter charged thirteen of them here once it learned to see a bare one.
 #
-# The panel comes from l1_analyzer.panel. It was declared here AND in the card, as two
-# different mappings of anything to anything, so the shape every reader reads had two owners
-# and neither said what it held.
+# The panel comes from l1_analyzer.panel, and is declared neither here nor in the card.
+# Two mappings of anything to anything give the shape every reader reads two owners, and
+# neither says what it holds.
 Tally = dict[str, int]
 
 # `Reading` stood here and named two different shapes: the whole L1.18b reading of a
@@ -180,7 +178,7 @@ _NO_STATE_READING: StateReading = {
 def _meter_ran(l18b: StateReading) -> bool:
     """Whether the finite-testability meter produced a fraction.
 
-    It trusts the declared type. The check it used to make on `l18b` itself re-tested what
+    It trusts the declared type. A check on `l18b` itself re-tests what
     the signature promises, and a caller passing a string got a quiet False instead of an
     error. The VALUE check stays: `resolvable_fraction` arrives from a panel and may be
     absent or "n/a", which is a fact about the data rather than about the contract."""
@@ -283,10 +281,9 @@ def _basis(band: str, counts: Tally, meter_ran: bool, census: object) -> str:
 def _status(basis: str, counts: Tally, coarse: bool) -> str:
     """The verifiability status, decided on OBSERVED state only.
 
-    An undecided state used to produce `might`, and `might` graded D, so one call the
-    analyzer could not read capped a whole repository at D. That reported a limit of ours
-    as a defect in their code. Undecided state now leaves the status alone and is published
-    as the silence index instead.
+    An undecided state producing `might` grades D, so one call the analyzer cannot read
+    would cap a whole repository at D and report a limit of ours as a defect in their code.
+    Undecided state leaves the status alone and is published as the silence index instead.
 
     The two ways of showing the analyzer nothing are the poka-yoke, and they are the part
     that cannot be dropped. Grading on observed state alone would hand an A to code that

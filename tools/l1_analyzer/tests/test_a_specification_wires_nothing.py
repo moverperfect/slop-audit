@@ -9,7 +9,7 @@ matching the STEP TEXT against a decorator's pattern, never by the function's na
 scenario titled after a function wires nothing at all. This package writes one scenario per
 function as a commit gate, which put every function name it has into a `.feature` file, and
 the reader then excused every uncalled one as possibly-wired. Four dead functions sat in
-one module behind that excuse until 2026-08-31.
+a module behind that excuse.
 
 The same reasoning is already in this module, made once for string literals: a string is a
 candidate reference when the whole string is one identifier, and "a string carrying the name

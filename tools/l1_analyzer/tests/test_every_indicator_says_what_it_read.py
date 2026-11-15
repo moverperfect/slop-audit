@@ -34,10 +34,27 @@ def test_a_configuration_indicator_names_what_was_missing(tmp_path):
 
 
 def test_the_result_type_requires_all_three_fields():
-    """Declared total, so a producer that omits one is a type error rather than an empty
-    cell nobody notices until a reader asks what the grade was based on."""
-    assert indicators.L1Result.__total__ is True
+    """A producer that omits one of the three is a type error, rather than an empty cell
+    nobody notices until a reader asks what the grade was based on.
+
+    ASSERTED ON THE REQUIRED KEYS, which is the contract, and not on `__total__`, which was
+    a proxy for it. The two agreed while the type was one class. On 2026-11-12 it became a
+    total base plus a `total=False` subclass carrying the one field a single path produces,
+    because `NotRequired` is inert under this package's postponed annotations: with
+    `from __future__ import annotations` a TypedDict counts a `NotRequired` field as
+    required, since the annotation is a string that `__required_keys__` is computed without
+    resolving. After the split the three fields are still required and `__total__` on the
+    subclass is False, so the proxy said the contract had broken when it had not.
+
+    THE OPTIONAL KEYS ARE LISTED RATHER THAN COUNTED, and the list is the point. Each one is
+    a field only one path produces, and each had to be declared before a producer could set
+    it: the type checker refused `decision_points` when `indicators` first set it, on the day
+    a branch count had been publishing itself as a coverage percentage. `tests_reported`
+    joined on 2026-11-13 for the same reason, so a verdict could stop reading a test count
+    out of the details sentence. A new name appearing here is a deliberate change to the
+    published shape and this assertion is where it gets noticed."""
     assert set(indicators.L1Result.__required_keys__) == {"value", "band", "details"}
+    assert set(indicators.L1Result.__optional_keys__) == {"decision_points", "tests_reported"}
 
 
 def test_the_result_type_is_declared_once():

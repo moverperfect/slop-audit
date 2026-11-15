@@ -158,6 +158,12 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
                              run.stderr or run.stdout or "", toolchain, timeout_seconds)
 
 
+def _run_summary(output: str) -> str:
+    """What one `go test` run said, read from the end, for the same reason C# reads the end:
+    a runner prints its banner first and its counts last."""
+    return disclosure.tail(output, "")
+
+
 def _ran_tests(output: str) -> bool:
     """True when `go test` actually built and ran a package, false when nothing ran (a build
     error, or a module with no test files) - the difference between a real determinism data
@@ -191,7 +197,7 @@ def _determinism_verdict(outcomes: list[tuple[int, str]], toolchain: str,
          "describe": f"shuffled-order runs passed cleanly (under {toolchain})",
          "build_failed": f"the tests all passed and the build did not, under {toolchain}"},
         _ran_tests,
-        _first_line,
+        _run_summary,
         lambda _returncode, _output: f"no test packages built or executed under {toolchain}",
         # `--- FAIL` heads every failing test go test prints. A package that does not
         # compile is reported as `FAIL\t<pkg> [build failed]`, which carries no `--- FAIL`,
