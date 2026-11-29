@@ -77,8 +77,10 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
                           stderr: "no command to run".into(),
                           isolation: Isolation::Grouped };
     };
+    // Resolve PATHEXT on Windows, then let Command::new wrap `.cmd` itself. A second
+    // `cmd /C` produced multiple quote pairs, and cmd strips the executable's quotes.
     let resolved = resolve_program(program);
-    let mut cmd = command_for(&resolved);
+    let mut cmd = Command::new(&resolved);
     cmd.args(args).current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
     // WHAT A STRANGER'S SUITE SEES OF THIS MACHINE. The parent's environment was inherited
     // whole until 2026-09-25, so every API key on the machine running the audit was readable
@@ -190,26 +192,6 @@ fn resolve_program(program: &str) -> String {
     runners::which(program)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| program.to_string())
-}
-
-/// `Command::new` for a resolved program, including Windows batch files.
-///
-/// CreateProcess starts a PE image. `mvn.cmd` and `npm.cmd` are not one, so a resolved
-/// batch file has to go through `cmd /C`, which is how a prompt starts the same tool.
-fn command_for(program: &str) -> Command {
-    #[cfg(windows)]
-    {
-        let batch = Path::new(program)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
-        if batch {
-            let mut cmd = Command::new("cmd");
-            cmd.arg("/C").arg(program);
-            return cmd;
-        }
-    }
-    Command::new(program)
 }
 
 /// Put the child in a process group of its own, so killing it reaches everything it
