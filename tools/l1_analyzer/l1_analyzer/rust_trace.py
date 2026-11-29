@@ -148,7 +148,7 @@ def llvm_cov_command(cargo: str, report_file: Path, cargo_args: tuple[str, ...])
     this passes the words through rather than inventing a second one. The alternative
     considered was degrading per package, and it is worse: the tool would decide on its own
     which packages to drop and report a share of a denominator nobody named."""
-    return [cargo, "llvm-cov", "--json", "--quiet", "--output-path", str(report_file),
+    return [cargo, "llvm-cov", "--json", "--quiet", "--output-path", report_file.as_posix(),
             *cargo_args]
 
 
@@ -218,7 +218,7 @@ def repo_uncovered_lines(repo: Path, timeout_seconds: float,
             if root in path.parents:
                 lines = _uncovered_lines(entry)
                 if lines:
-                    files[str(path.relative_to(root))] = lines
+                    files[path.relative_to(root).as_posix()] = lines
     except (KeyError, IndexError, TypeError, ValueError):
         return {"measured": False, "files": {}, "reason": "coverage report had no file table"}
     return {"measured": True, "files": files, "reason": ""}

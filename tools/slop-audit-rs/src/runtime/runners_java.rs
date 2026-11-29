@@ -105,20 +105,20 @@ pub fn surefire_evidence(repo: &Path) -> Result<String, &'static str> {
 /// command deletes the line every other row looks for.
 pub fn java_determinism(repo: &Path, runs: usize, timeout_seconds: f64,
                         jdk: &str) -> Reading {
-    let wrapper = repo.join("mvnw");
-    let maven = if wrapper.exists() {
-        wrapper.display().to_string()
-    } else if which("mvn").is_some() {
-        "mvn".to_string()
-    } else {
-        return not_measured("needs Maven (mvn) on PATH or a ./mvnw wrapper in the repo");
-    };
     if !repo.join("pom.xml").exists() {
         if repo.join("build.gradle").exists() || repo.join("build.gradle.kts").exists() {
             return not_measured("Gradle Java projects not yet supported by this harness");
         }
         return not_measured("needs a Maven build (no pom.xml found)");
     }
+    let wrapper = repo.join("mvnw");
+    let maven = if wrapper.exists() {
+        wrapper.display().to_string()
+    } else if let Some(mvn) = which("mvn") {
+        mvn.display().to_string()
+    } else {
+        return not_measured("needs Maven (mvn) on PATH or a ./mvnw wrapper in the repo");
+    };
 
     let words = RunWords {
         unit: "seed",

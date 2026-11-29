@@ -479,7 +479,7 @@ def analyze(repo: Path, lang: str) -> SecretScanRow:
     for path in _rglob_files(repo, "*"):
         if _in_ignored_dir(path, ()) or not _scannable(path):
             continue
-        relpath = str(path.relative_to(repo)) if repo in path.parents else path.name
+        relpath = path.relative_to(repo).as_posix() if repo in path.parents else path.name
         if tracked is not None and relpath not in tracked:
             continue
         raw = _read_text_bytes(path, _MAX_BYTES)
@@ -504,7 +504,7 @@ def analyze(repo: Path, lang: str) -> SecretScanRow:
         # Decided on the extension rather than the directory: prose is prose wherever it
         # is filed, and this is the only indicator that scans files which are not code.
         in_docs = not in_tests and (bucket == "docs" or path.suffix.lower() in _DOC_SUFFIXES)
-        text = raw.decode("utf8", errors="ignore")
+        text = raw.decode("utf8", errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
         # The parser is handed the bytes of the decoded text, not the bytes read off disk.
         # The two differ only for a file carrying something that is not valid UTF-8, where the
         # decode drops it - and then every span tree-sitter returned would be shifted by the

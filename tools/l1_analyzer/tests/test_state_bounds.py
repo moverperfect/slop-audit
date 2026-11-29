@@ -303,7 +303,7 @@ def test_the_golden_itself_is_unchanged():
     edit here and cannot happen by accident.
     """
     import hashlib
-    assert hashlib.sha256(GOLDEN.read_bytes()).hexdigest() == _GOLDEN_SHA256, (
+    assert hashlib.sha256(GOLDEN.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == _GOLDEN_SHA256, (
         "the golden moved. If that is deliberate, update _GOLDEN_SHA256 in the same commit "
         "and say in the message what behaviour changed and why the expectation follows it.")
 

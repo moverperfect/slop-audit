@@ -286,21 +286,21 @@ pub fn csharp_coverage(repo: &Path, timeout_seconds: f64, sdk: &str) -> Reading 
 /// EXECUTES THE AUDITED PROJECT'S CODE. The report lands in the project's own build
 /// directory, because that is where the plugin puts it and the plugin is the project's.
 pub fn java_coverage(repo: &Path, timeout_seconds: f64, jdk: &str) -> Reading {
-    let maven = repo.join("mvnw");
-    let maven = if maven.exists() {
-        maven.display().to_string()
-    } else if which("mvn").is_some() {
-        "mvn".to_string()
-    } else {
-        return not_measured(
-            "needs Maven (mvn) on PATH or a ./mvnw wrapper in the repo");
-    };
     if !repo.join("pom.xml").exists() {
         if repo.join("build.gradle").exists() || repo.join("build.gradle.kts").exists() {
             return not_measured("Gradle Java projects not yet supported by this harness");
         }
         return not_measured("needs a Maven build (no pom.xml found)");
     }
+    let maven = repo.join("mvnw");
+    let maven = if maven.exists() {
+        maven.display().to_string()
+    } else if let Some(mvn) = which("mvn") {
+        mvn.display().to_string()
+    } else {
+        return not_measured(
+            "needs Maven (mvn) on PATH or a ./mvnw wrapper in the repo");
+    };
 
     let run = run_untrusted(
         &[maven, "-q".into(), "test".into(), "jacoco:report".into()],
@@ -958,6 +958,10 @@ mod c_tests {
 
     #[test]
     fn a_directory_with_no_makefile_is_told_what_it_needs() {
+        if which("cc").is_none() && which("gcc").is_none() && which("clang").is_none() {
+            eprintln!("skipped: needs a C compiler (cc/gcc/clang) in PATH");
+            return;
+        }
         let root = scratch_dir("cnomake");
         std::fs::create_dir_all(&root).unwrap();
         let reading = c_coverage(&root, 30.0, "cc");
@@ -968,6 +972,10 @@ mod c_tests {
 
     #[test]
     fn a_makefile_with_no_test_target_names_what_it_looked_for() {
+        if which("cc").is_none() && which("gcc").is_none() && which("clang").is_none() {
+            eprintln!("skipped: needs a C compiler (cc/gcc/clang) in PATH");
+            return;
+        }
         let root = scratch_dir("cnotarget");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("Makefile"), "all:\n\tcc -o x x.c\n").unwrap();
@@ -979,6 +987,10 @@ mod c_tests {
 
     #[test]
     fn a_project_with_a_target_and_no_lcov_says_which_tool_is_missing() {
+        if which("cc").is_none() && which("gcc").is_none() && which("clang").is_none() {
+            eprintln!("skipped: needs a C compiler (cc/gcc/clang) in PATH");
+            return;
+        }
         // The live path beyond this point is UNPROVEN on this machine: lcov is not
         // installed here, so nothing exercises the capture, the summary or the verdict
         // over real gcov data. The refusal below is what a reader on this machine gets,

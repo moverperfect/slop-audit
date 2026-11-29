@@ -171,7 +171,7 @@ def unresolved_references(repo: Path) -> list[Finding] | None:
     defined = rules_defined_in(boundary_in_text_of(sheets))
     found: list[Finding] = []
     for page, text in zip(pages, boundary_in_text_of(pages), strict=False):
-        where = str(page.relative_to(repo)) if repo in page.parents else str(page)
+        where = page.relative_to(repo).as_posix() if repo in page.parents else page.as_posix()
         for named in templates_named_in(text):
             if not a_template_exists(named, page, repo):
                 found.append(_finding(

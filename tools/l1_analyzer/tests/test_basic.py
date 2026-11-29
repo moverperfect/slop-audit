@@ -83,6 +83,7 @@ def test_compute_source_indicators_rejects_unexpected_kwargs(tmp_path):
 
 # --- skipped files are surfaced, never silently dropped ---------------------
 
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="file-permission chmod is a Unix facility")
 def test_unreadable_file_is_counted_not_swallowed(tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root ignores file permissions")
@@ -97,6 +98,7 @@ def test_unreadable_file_is_counted_not_swallowed(tmp_path):
     assert "unreadable" in res["details"]
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="file-permission chmod is a Unix facility")
 def test_unreadable_file_surfaced_by_text_reader(tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root ignores file permissions")
@@ -134,6 +136,7 @@ def test_directory_named_like_a_source_file_is_ignored_by_every_reader(tmp_path)
     assert res["details"].startswith("0/1 files >1k LOC")
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="file-permission chmod is a Unix facility")
 def test_a_directory_does_not_hide_a_genuinely_unreadable_file(tmp_path):
     """The honest disclosure survives the fix: a file the process cannot read is still
     counted and surfaced, and the directory beside it adds nothing to that count."""

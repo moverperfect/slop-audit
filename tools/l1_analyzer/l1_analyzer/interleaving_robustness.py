@@ -116,7 +116,7 @@ def analyze(repo: Path, lang: str) -> InterleavingRobustnessResult:
     modeled_in_file: set[str] = set()
     modeled_chunks: list[str] = []
     for path, src in files:
-        rel = str(path.relative_to(repo)) if (repo in path.parents or path == repo) else str(path)
+        rel = path.relative_to(repo).as_posix() if (repo in path.parents or path == repo) else path.as_posix()
         text = src.decode("utf8", errors="ignore")
         if _MODEL_MARKERS.search(text):
             modeled_in_file.add(rel)

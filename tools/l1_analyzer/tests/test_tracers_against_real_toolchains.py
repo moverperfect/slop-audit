@@ -34,6 +34,7 @@ minitest: bundler hides the default gems, and the LoadError that follows reads l
 broken Ruby.
 """
 
+import os
 import pathlib
 import shutil
 import subprocess
@@ -42,6 +43,7 @@ import textwrap
 import pytest
 from l1_analyzer import c_trace, go_trace, rust_trace
 from l1_analyzer.boundary import boundary
+from l1_analyzer.pytest_trace import _launchable
 
 
 @boundary
@@ -226,7 +228,7 @@ def _llvm_tools() -> dict[str, str] | None:
 
     So this takes the second remedy the tool itself offers. A skip guard that only asked
     whether the binary answers a version flag skipped for the wrong reason."""
-    if shutil.which("cargo") is None:
+    if shutil.which("cargo") is None or shutil.which("cargo-llvm-cov") is None:
         return None
     if shutil.which("llvm-profdata") and shutil.which("llvm-cov"):
         return {}
@@ -411,7 +413,8 @@ def js_project(tmp_path_factory) -> pathlib.Path:
             test("positive", () => { assert.equal(band(3), "pos"); });
         ''',
     })
-    subprocess.run(["npm", "install", "--silent", "--no-audit", "--no-fund"],
+    subprocess.run(_launchable(
+        ["npm", "install", "--silent", "--no-audit", "--no-fund"], dict(os.environ)),
                    cwd=root, check=True, capture_output=True)
     return root
 
@@ -661,7 +664,8 @@ _RUBY_SUITES = {"measured": _RUBY_MEASURED, "unmeasured": _RUBY_UNMEASURED}
 def _bundled(root: pathlib.Path, suite: str) -> pathlib.Path:
     """A Ruby project with its gems installed into itself."""
     _write(root, dict(_RUBY_SOURCE, **{"test/band_test.rb": suite}))
-    subprocess.run(["bundle", "install", "--path", "vendor/bundle"],
+    subprocess.run(_launchable(
+        ["bundle", "install", "--path", "vendor/bundle"], dict(os.environ)),
                    cwd=root, check=True, capture_output=True)
     return root
 

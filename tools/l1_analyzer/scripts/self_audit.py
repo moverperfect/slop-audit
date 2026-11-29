@@ -90,7 +90,8 @@ def _checker_sources() -> list[bytes]:
     """The bytes of the rule files, read from disk. The one edge this identity needs."""
     from l1_analyzer import vacuity_size
 
-    return [pathlib.Path(m.__file__).read_bytes() for m in (vacuity, vacuity_size)]
+    return [pathlib.Path(m.__file__).read_bytes().replace(b"\r\n", b"\n")
+            for m in (vacuity, vacuity_size)]
 
 
 def vacuity_verdict(count: int, recorded: dict[str, object], checker: str) -> str:

@@ -636,7 +636,7 @@ def _walk(repo: Path, lang: str) -> dict[str, set[Site]]:
     files, _skipped, _test_lines = _read_source_bytes(repo, cfg["extensions"], scope=PRODUCTION_WITHOUT_CONFORMANCE)
     by_file: dict[str, set[Site]] = {}
     for path, src in files:
-        rel = str(path.relative_to(repo)) if (repo in path.parents or path == repo) else str(path)
+        rel = path.relative_to(repo).as_posix() if (repo in path.parents or path == repo) else path.as_posix()
         by_file[rel] = _file_sites(parser_for(path.suffix, lang).parse(src).root_node, lang)
     return by_file
 

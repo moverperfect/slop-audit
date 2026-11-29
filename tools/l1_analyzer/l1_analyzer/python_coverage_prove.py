@@ -555,5 +555,5 @@ def missing_by_file(report: CoverageReport, repo: Path) -> dict[str, frozenset[i
             continue
         resolved = (repo / path_str).resolve()
         if root == resolved or root in resolved.parents:
-            files[str(resolved.relative_to(root))] = frozenset(int(n) for n in missing)
+            files[resolved.relative_to(root).as_posix()] = frozenset(int(n) for n in missing)
     return files

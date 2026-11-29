@@ -570,7 +570,9 @@ pub fn python_interpreter(repo: &Path) -> Option<(String, String)> {
                          format!("target venv {}", candidate.display())));
         }
     }
-    which("python3").map(|path| (path.display().to_string(), "python3 on PATH".into()))
+    which("python3")
+        .map(|path| (path.display().to_string(), "python3 on PATH".into()))
+        .or_else(|| which("python").map(|path| (path.display().to_string(), "python on PATH".into())))
 }
 
 /// The path of an executable on PATH, or nothing.
@@ -579,9 +581,33 @@ pub fn python_interpreter(repo: &Path) -> Option<(String, String)> {
 /// refusal reads better when the question is asked once and named.
 pub fn which(program: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
+    let mut names = Vec::new();
+    // CreateProcess finds `cargo.exe` from a bare `cargo`, but not `mvn.cmd` from `mvn`.
+    // PATHEXT is the shell's list of those suffixes; cmd.exe searches it for a name with
+    // no extension and does not try the bare name, so neither do we. A Git usr/bin `mvn`
+    // script with no extension is not something CreateProcess can start.
+    if cfg!(windows) {
+        if std::path::Path::new(program).extension().is_some() {
+            names.push(std::ffi::OsString::from(program));
+        }
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into());
+        for ext in pathext.split(';').filter(|ext| !ext.is_empty()) {
+            let mut name = std::ffi::OsString::from(program);
+            name.push(ext);
+            names.push(name);
+        }
+    } else {
+        names.push(std::ffi::OsString::from(program));
+    }
+    for dir in std::env::split_paths(&path) {
+        for name in &names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -714,7 +740,7 @@ mod tests {
     #[test]
     fn a_tool_that_is_not_on_the_path_is_not_found() {
         assert!(which("there-is-no-such-program-here").is_none());
-        assert!(which("sh").is_some());
+        assert!(which("sh").is_some() || which("cmd").is_some());
     }
 }
 

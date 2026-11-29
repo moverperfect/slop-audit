@@ -38,7 +38,8 @@ def load(path=None):
 """
 
 _TEST_WITH_A_FAKE = """import sys
-sys.path.insert(0, __file__.rsplit("/tests/", 1)[0])
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pkg.app import load
 
 

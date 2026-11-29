@@ -243,7 +243,7 @@ def analyze(repo: Path, lang: str, min_tokens: int = MIN_TOKENS) -> L1Result:
     streams: dict[str, list[tuple[str, int]]] = {}
     total_lines = 0
     for path, src in files:
-        relpath = str(path.relative_to(repo)) if repo in path.parents else path.name
+        relpath = path.relative_to(repo).as_posix() if repo in path.parents else path.name
         streams[relpath] = normalized_tokens(parser_for(path.suffix, lang).parse(src).root_node, lang)
         # Lines that carry a code token, which is what "production LOC" means and what the
         # numerator now counts. It was every line in the file, blanks and docstrings

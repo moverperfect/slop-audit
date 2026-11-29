@@ -77,7 +77,8 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
                           stderr: "no command to run".into(),
                           isolation: Isolation::Grouped };
     };
-    let mut cmd = Command::new(program);
+    let resolved = resolve_program(program);
+    let mut cmd = command_for(&resolved);
     cmd.args(args).current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
     // WHAT A STRANGER'S SUITE SEES OF THIS MACHINE. The parent's environment was inherited
     // whole until 2026-09-25, so every API key on the machine running the audit was readable
@@ -169,6 +170,46 @@ impl Isolation {
                         " the suite started may still be running."),
         }
     }
+}
+
+/// The program the platform can actually start: a PATH hit, or the name as written.
+///
+/// A relative name is resolved with PATHEXT on Windows so `mvn` finds `mvn.cmd`. An
+/// absolute path, or one that already has a directory in it (`./mvnw`), is left alone:
+/// searching PATH for those would look for a file named with the slashes still in it.
+fn resolve_program(program: &str) -> String {
+    // Unix execvp already searches PATH. Windows CreateProcess finds `cargo.exe` from
+    // `cargo` and not `mvn.cmd` from `mvn`, so only Windows needs the PATH+PATHEXT look-up.
+    if cfg!(not(windows)) {
+        return program.to_string();
+    }
+    let as_path = Path::new(program);
+    if as_path.is_absolute() || as_path.parent().is_some_and(|p| p != Path::new("")) {
+        return program.to_string();
+    }
+    runners::which(program)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| program.to_string())
+}
+
+/// `Command::new` for a resolved program, including Windows batch files.
+///
+/// CreateProcess starts a PE image. `mvn.cmd` and `npm.cmd` are not one, so a resolved
+/// batch file has to go through `cmd /C`, which is how a prompt starts the same tool.
+fn command_for(program: &str) -> Command {
+    #[cfg(windows)]
+    {
+        let batch = Path::new(program)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if batch {
+            let mut cmd = Command::new("cmd");
+            cmd.arg("/C").arg(program);
+            return cmd;
+        }
+    }
+    Command::new(program)
 }
 
 /// Put the child in a process group of its own, so killing it reaches everything it

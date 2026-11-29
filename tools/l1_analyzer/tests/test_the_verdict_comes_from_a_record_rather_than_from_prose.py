@@ -22,6 +22,7 @@ how the first three defects lasted as long as they did.
 from __future__ import annotations
 
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def _real_junit(tmp_path: Path, source: str) -> str:
     proof.write_text(textwrap.dedent(source))
     report = tmp_path / "junit.xml"
     subprocess.run(
-        ["python", "-m", "pytest", str(proof), "-q", "-p", "no:cacheprovider",
+        [sys.executable, "-m", "pytest", str(proof), "-q", "-p", "no:cacheprovider",
          "-o", "python_functions=proof_*", f"--junit-xml={report}"],
         cwd=tmp_path, capture_output=True, check=False)
     return report.read_text() if report.is_file() else ""

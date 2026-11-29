@@ -146,11 +146,11 @@ def entry_paths_in(data: Manifest, base: Path, repo: Path) -> set[str]:
     for key in ("main", "module", "browser", "types", "typings"):
         value = data.get(key)
         if isinstance(value, str):
-            found.add(str((base / value).relative_to(repo)))
+            found.add((base / value).relative_to(repo).as_posix())
     binaries = data.get("bin")
     for value in (binaries.values() if isinstance(binaries, dict) else ()):
         if isinstance(value, str):
-            found.add(str((base / value).relative_to(repo)))
+            found.add((base / value).relative_to(repo).as_posix())
     return found
 
 
@@ -175,7 +175,7 @@ def _read_corpus(repo: Path) -> Corpus:
     for path in _rglob_files(repo, "*"):
         if _in_ignored_dir(path, ()):
             continue
-        relpath = str(path.relative_to(repo)) if repo in path.parents else path.name
+        relpath = path.relative_to(repo).as_posix() if repo in path.parents else path.name
         try:
             if path.stat().st_size > _MAX_BYTES:
                 corpus["unreadable"] += 1

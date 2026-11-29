@@ -15,8 +15,13 @@ have both moved under readers before.
 
 import re
 import subprocess
+from pathlib import Path
 
 from l1_analyzer import cli
+
+
+def _package_dir() -> Path:
+    return Path(cli.__file__).resolve().parent
 
 
 def test_the_version_names_the_release():
@@ -30,7 +35,7 @@ def test_a_build_from_a_source_checkout_names_its_commit():
 
 def test_the_commit_it_names_is_this_one():
     here = subprocess.run(["git", "rev-parse", "--short=8", "HEAD"],
-                          cwd=cli.__file__.rsplit("/", 1)[0], capture_output=True,
+                          cwd=_package_dir(), capture_output=True,
                           text=True, check=True).stdout.strip()
     assert here in cli.version(), (here, cli.version())
 
@@ -39,7 +44,7 @@ def test_an_edited_tree_says_so():
     """A measurement taken from an edited checkout did not come from that commit, and a
     reader comparing it against the commit would be comparing it against different code."""
     dirty = subprocess.run(["git", "status", "--porcelain"],
-                           cwd=cli.__file__.rsplit("/", 1)[0], capture_output=True,
+                           cwd=_package_dir(), capture_output=True,
                            text=True, check=True).stdout.strip()
     assert bool(dirty) == cli.version().endswith(".dirty"), (bool(dirty), cli.version())
 

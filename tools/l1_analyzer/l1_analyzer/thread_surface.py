@@ -833,7 +833,7 @@ def scan(repo: Path, lang: str) -> SurfaceResult:
     findings: list[Finding] = []
     parsed = 0
     for path, src in files:
-        rel = str(path.relative_to(repo)) if (repo in path.parents or path == repo) else str(path)
+        rel = path.relative_to(repo).as_posix() if (repo in path.parents or path == repo) else path.as_posix()
         root = parser_for(path.suffix, lang).parse(src).root_node
         # Counted, then scanned regardless. The error flag is a denominator, never a filter:
         # tree-sitter recovers usefully from most errors, and a hazard it did recover is a

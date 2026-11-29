@@ -760,7 +760,7 @@ def _named_under(repo: Path, path: Path) -> str:
     A path outside the repository keeps the spelling it arrived with. Nothing here produces
     one, and inventing a name for it would be worse than saying what was read."""
     try:
-        return str(path.resolve().relative_to(repo.resolve()))
+        return path.resolve().relative_to(repo.resolve()).as_posix()
     except ValueError:
         return str(path)
 

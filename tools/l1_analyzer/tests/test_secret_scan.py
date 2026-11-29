@@ -17,8 +17,10 @@ syntactically valid but fabricated value.
 """
 
 import pathlib
+import signal
 import tempfile
 
+import pytest
 from l1_analyzer import secret_scan
 
 
@@ -350,8 +352,6 @@ def test_a_nul_beyond_the_probe_window_is_not_seen(tmp_path):
 
 def _under_time_limit(seconds, fn):
     """Run `fn`, failing rather than hanging if it exceeds `seconds`."""
-    import signal
-
     def bail(*_a):
         raise TimeoutError(f"did not finish within {seconds}s")
 
@@ -364,6 +364,7 @@ def _under_time_limit(seconds, fn):
         signal.signal(signal.SIGALRM, old)
 
 
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="SIGALRM is a Unix facility")
 def test_a_very_long_single_line_does_not_hang_the_generic_rule():
     """The reproduction, reduced from the repository that found it.
 

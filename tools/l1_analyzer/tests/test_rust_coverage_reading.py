@@ -24,7 +24,7 @@ from l1_analyzer import rust_trace
 
 def _llvm_tools() -> dict[str, str] | None:
     """The LLVM tools cargo-llvm-cov needs, discovered rather than assumed."""
-    if shutil.which("cargo") is None:
+    if shutil.which("cargo") is None or shutil.which("cargo-llvm-cov") is None:
         return None
     if shutil.which("llvm-profdata") and shutil.which("llvm-cov"):
         return {}

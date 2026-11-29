@@ -638,7 +638,7 @@ def bucketed_paths(repo: Path, extensions: tuple[str, ...], scope: str) -> Bucke
                 continue
             counts[reason] = counts.get(reason, 0) + 1
             if reason in ("docs", "tooling", "root-script"):
-                rel = str(f.relative_to(repo)) if repo in f.parents else str(f)
+                rel = f.relative_to(repo).as_posix() if repo in f.parents else f.as_posix()
                 paths.append({"path": rel, "reason": reason})
     return {"counts": counts, "paths": sorted(paths, key=lambda d: d["path"])}
 

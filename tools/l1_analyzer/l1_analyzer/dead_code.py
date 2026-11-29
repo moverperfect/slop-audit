@@ -614,7 +614,7 @@ def _classify_files(repo: Path) -> tuple[frozenset[str], frozenset[str]]:
     for path in _rglob_files(repo, "*"):
         if _in_ignored_dir(path, ()):
             continue
-        relpath = str(path.relative_to(repo)) if repo in path.parents else path.name
+        relpath = path.relative_to(repo).as_posix() if repo in path.parents else path.name
         reason = _bucket_reason(path, repo, has_packages, PRODUCTION)
         (tests if is_a_test_reason(reason) else production).add(relpath)
     return frozenset(production), frozenset(tests)
@@ -645,7 +645,7 @@ def analyze(repo: Path, lang: str) -> DeadCodeRow:
     unreachable: list[Site] = []
     unparsed = pasted = 0
     for path, src in sources:
-        relpath = str(path.relative_to(repo)) if repo in path.parents else path.name
+        relpath = path.relative_to(repo).as_posix() if repo in path.parents else path.name
         # Minus the file's test region, which the reader above replaced with spaces rather
         # than deleting, so that every line number stays the one the author would see.
         # `splitlines()` counts those spaces back in. A Rust unit test lives in the file it

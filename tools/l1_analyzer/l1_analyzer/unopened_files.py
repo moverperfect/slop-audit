@@ -87,7 +87,7 @@ def files_on_disk(repo: Path) -> tuple[set[str], dict[str, set[str]]]:
     for found in repo.rglob("*"):
         if not found.is_file() or not _ours(str(found)):
             continue
-        relative = str(found.relative_to(repo))
+        relative = found.relative_to(repo).as_posix()
         by_path.add(relative)
         by_name.setdefault(found.name, set()).add(relative)
     return by_path, by_name

@@ -677,7 +677,7 @@ def _parsed_roots(repo: Path, lang: str, cfg: LangCfg) -> tuple[list[tuple[Node,
     files, skipped, _test_lines = _read_source_bytes(repo, cfg["extensions"], scope=PRODUCTION)
     roots: list[tuple[Node, str]] = []
     for path, src in files:
-        rel = str(path.relative_to(repo)) if (repo in path.parents or path == repo) else str(path)
+        rel = path.relative_to(repo).as_posix() if (repo in path.parents or path == repo) else path.as_posix()
         roots.append((parser_for(path.suffix, lang).parse(src).root_node, rel))
     return roots, skipped
 

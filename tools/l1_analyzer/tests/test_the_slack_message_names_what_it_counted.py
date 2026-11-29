@@ -25,7 +25,7 @@ def test_the_tree_is_named_by_its_full_path():
     work out."""
     said = _slack(20, 27, "type escapes (L1.15)", Path("."))
     assert "and . has" not in said[0]
-    assert str(Path.cwd()) in said[0]
+    assert Path.cwd().as_posix() in said[0]
 
 
 def test_the_message_does_not_name_a_config_file_it_did_not_read():

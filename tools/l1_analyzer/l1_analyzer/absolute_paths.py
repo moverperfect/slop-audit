@@ -137,7 +137,7 @@ def scan(repo: Path, lang: str) -> Scan:
             "absolute-path scan",
             f"no production file carried a scanned extension, so nothing was searched ({sorted(_CODE_EXTS)})")
     findings: list[Site] = [
-        {"file": str(path.relative_to(repo)) if repo in path.parents else str(path),
+        {"file": path.relative_to(repo).as_posix() if repo in path.parents else path.as_posix(),
          "line": lineno, "path": matched}
         for path, text in files
         for lineno, matched in _matches(text)
