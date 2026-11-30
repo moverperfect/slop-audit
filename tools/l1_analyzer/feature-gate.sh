@@ -39,7 +39,13 @@ for m in $mods; do
   # for its implementation from one nobody noticed had rotted.
   if [ ! -f "$src" ]; then
     [ -f "$feat" ] || continue
-    total=$(grep -cE '^  Scenario:' "$feat")
+    # The reserved scenario is not a function scenario and carries no @pending, so counting it
+    # here made the directory's own house form unpassable: a module with no code could never
+    # have every scenario tagged, because one of them must not be. The other branch below
+    # excludes it and this one did not, so the two branches disagreed about what a scenario is,
+    # and the exclusion is what has to be the same in both. Found 2026-11-29 by the first
+    # feature written for a module with no implementation.
+    total=$(awk '/^  Scenario:/ {sub(/^  Scenario: /,""); sub(/ .*$/,""); if ($0 != "undecidable") n++} END {print n+0}' "$feat")
     pending=$(grep -cE '^  @pending' "$feat")
     if [ "$total" -ne "$pending" ] || [ "$total" -eq 0 ]; then
       fail=1
@@ -85,6 +91,12 @@ for m in $mods; do
   # A scenario naming no function is a spec awaiting code when it says so, and rot when it
   # does not. The tag is what makes the second detectable.
   pend=$(awk '/^  @pending/{p=1;next} /^  Scenario:/{if(p){sub(/^  Scenario: /,"");sub(/ .*$/,"");print} p=0} {if($0 !~ /^  @/) p=0}' "$feat" | sort -u)
+  # The reserved scenario is already out of $ns, so it must not come out again here. It did
+  # until 2026-11-29: a feature that tagged its undecidable scenario @pending had that one
+  # scenario subtracted twice, and the module came out at one scenario fewer than it has. The
+  # message printed no ADD list and no DELETE list, because nothing was missing or extra and
+  # only the count was wrong, which is the least actionable failure a gate can produce.
+  pend=$(printf '%s\n' "$pend" | awk '$0 != "undecidable"')
   npend=$(printf '%s\n' "$pend" | grep -c .)
   ns=$((ns - npend))
   missing=$(comm -23 <(printf '%s\n' "$funcs" | uniq) <(printf '%s\n' "$scen" | uniq))
