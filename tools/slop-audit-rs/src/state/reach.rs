@@ -404,6 +404,27 @@ fn helper_parameter<'t>(value: Node<'t>, call: Option<Node<'t>>, sp: &LangSpec, 
     Some((fn_node, uses, index))
 }
 
+/// Whether a reference hands the state to one of this file's helpers that puts it in a
+/// test expression. The state's own references never show that test, so the carried-value
+/// rule, which clears a state none of whose references sits in a test, would clear a
+/// state the helper branches on.
+pub fn tested_in_a_helper(refs: &[Node], sp: &LangSpec, src: &[u8],
+                          calls: Option<&CallContext>) -> bool {
+    for &reference in refs {
+        let Some(parent) = reference.parent() else { continue };
+        if !sp.arglist_types.contains(&parent.kind()) {
+            continue;
+        }
+        let Some((_, uses, _)) = helper_parameter(reference, parent.parent(), sp, src, calls) else {
+            continue;
+        };
+        if uses.iter().any(|u| crate::state::ref_reads::in_test(*u, sp)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The nearest enclosing function that takes a parameter of this name: the one a
 /// reference to the name means. A nested function with a parameter of its own name
 /// shadows the helper's, and its references are not the state's.

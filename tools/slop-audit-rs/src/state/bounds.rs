@@ -154,7 +154,8 @@ fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &Clo
     // unbounded data with an unbounded decision. It clears a finding to neutral only where
     // the attribute is a provable write-once, memoization cache, carried value or write-only
     // accumulator, and it decides for itself which of its rules this language can carry.
-    if f.verdict != NEUTRAL && filters::is_false_positive(key, refs, f.verdict, sp, src) {
+    if f.verdict != NEUTRAL && filters::is_false_positive(
+        key, refs, f.verdict, sp, src, reach::tested_in_a_helper(refs, sp, src, calls)) {
         f = settled(NEUTRAL, false, partition::EMPTY);
     }
 
@@ -397,4 +398,46 @@ pub fn classify(repo: &Path, lang: &str) -> StateReading {
 pub fn value_of(reading: &StateReading) -> String {
     format!("{} neutral / {} promiscuous / {} unresolved",
             reading.counts[NEUTRAL], reading.counts[PROMISCUOUS], reading.counts[UNRESOLVED])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang_spec::spec_for;
+    use crate::parser_for;
+
+    fn finding_for(source: &str, lang: &str, rel: &str, state: &str) -> Finding {
+        let mut parser = parser_for(lang);
+        let src = source.as_bytes().to_vec();
+        let tree = parser.parse(&src, None).expect("a parse");
+        let sp = spec_for(lang).expect("a language row");
+        let read = analyze_file(tree.root_node(), rel, sp, &[], &src).expect("a reading");
+        read.findings.into_iter()
+            .find(|f| f.state == state || f.state.ends_with(state))
+            .unwrap_or_else(|| panic!("{state} should be enumerated as state"))
+    }
+
+    #[test]
+    fn a_helper_that_tests_an_open_key_keeps_the_state_promiscuous() {
+        // Reach through the helper is unbounded. The state's own references never sit in a
+        // test, so carried-value would clear it unless the helper-side test is passed in.
+        let source = "export const S = {};\n\
+                      export function put(k, v) { S[k] = v; }\n\
+                      function check(x, k) { if (x[k]) return 1; return 0; }\n\
+                      export function f(k) { return check(S, k); }\n";
+        let found = finding_for(source, "javascript", "m.js", "S");
+        assert_eq!(found.verdict, PROMISCUOUS,
+                   "if (x[k]) is a test of what S holds, even though S itself is only an argument");
+    }
+
+    #[test]
+    fn a_helper_that_returns_an_open_key_without_testing_it_still_clears() {
+        let source = "export const S = {};\n\
+                      export function put(k, v) { S[k] = v; }\n\
+                      function pick(table, key) { return table[key]; }\n\
+                      export function f(k) { return pick(S, k); }\n";
+        let found = finding_for(source, "javascript", "m.js", "S");
+        assert_eq!(found.verdict, NEUTRAL,
+                   "unbounded data that never reaches a branch still clears");
+    }
 }

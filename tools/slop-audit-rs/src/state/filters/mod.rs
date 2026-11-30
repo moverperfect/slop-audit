@@ -105,13 +105,18 @@ pub fn value_reaches_condition(refs: &[Node], sp: &LangSpec, src: &[u8]) -> bool
 /// True when the finding for this attribute is a provable false positive under one of the
 /// four rules, and should be reclassified neutral. Conservative: any doubt is false.
 ///
+/// `tested_elsewhere` is the caller's word that a value derived from the state reaches a
+/// test expression none of the state's own references sits in: inside one of this file's
+/// helpers the state is handed to. The carried-value rule argues from the state's
+/// references alone, so without it that rule clears a state something branches on.
+///
 /// The verdict gates which rules may fire. An unresolved verdict means the classifier could
 /// not decide the reaching set, through dynamic dispatch or an unknown callee, and that is a
 /// genuine fail-closed finding, so the carried-value rule, which only argues about decision
 /// space, must never clear it. Only write-once can clear an unresolved, and only when the
 /// value provably never escapes.
 pub fn is_false_positive(key: &str, refs: &[Node], verdict: &str, sp: &LangSpec,
-                         src: &[u8]) -> bool {
+                         src: &[u8], tested_elsewhere: bool) -> bool {
     let Some(&first) = refs.first() else { return false };
     let attr = attr_of(key);
     // The single guard that keeps every genuine finding: if the attribute drives a decision
@@ -159,7 +164,10 @@ pub fn is_false_positive(key: &str, refs: &[Node], verdict: &str, sp: &LangSpec,
     if verdict != PROMISCUOUS {
         return false;
     }
-    drives_no_decision(refs, sp, src)
+    // A test the state's own references do not show is still a test. Read through a
+    // helper, `pick(S, k)` is `if (table[key])` with S as the table; the decision is real
+    // and sits in another function, which is the one place this rule never looked.
+    !tested_elsewhere && drives_no_decision(refs, sp, src)
 }
 
 // --- the parity dump -------------------------------------------------------------
@@ -202,8 +210,8 @@ pub fn verdicts_for(cls: Option<Node>, key: &str, refs: &[Node], sp: &LangSpec,
         yes_no(open_key::selects_on_an_open_key(refs, sp, src)),
         yes_no(once),
         yes_no(drives_no_decision(refs, sp, src)),
-        yes_no(is_false_positive(key, refs, crate::state::partition::PROMISCUOUS, sp, src)),
-        yes_no(is_false_positive(key, refs, crate::state::partition::UNRESOLVED, sp, src)),
+        yes_no(is_false_positive(key, refs, crate::state::partition::PROMISCUOUS, sp, src, false)),
+        yes_no(is_false_positive(key, refs, crate::state::partition::UNRESOLVED, sp, src, false)),
     )
 }
 
