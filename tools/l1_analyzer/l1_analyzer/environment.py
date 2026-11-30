@@ -58,10 +58,14 @@ PASSED_THROUGH: tuple[str, ...] = (
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
     "http_proxy", "https_proxy", "no_proxy",
     # Where each toolchain lives, for the ones that cannot find themselves from PATH alone.
+    # DOTNET_HOST_PATH and the CLI flags are the muxer's own layout: without them `dotnet
+    # test` under the allowlist can find the binary and still not run a suite.
     "JAVA_HOME", "M2_HOME", "MAVEN_OPTS",
     "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE",
     "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN",
-    "DOTNET_ROOT", "NUGET_PACKAGES",
+    "DOTNET_ROOT", "DOTNET_HOST_PATH", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "DOTNET_NOLOGO", "DOTNET_CLI_TELEMETRY_OPTOUT", "DOTNET_MULTILEVEL_LOOKUP",
+    "NUGET_PACKAGES",
     "GEM_HOME", "GEM_PATH",
     "VIRTUAL_ENV",
     # The LLVM coverage tools, which Rust coverage needs by name on a machine whose rustup
