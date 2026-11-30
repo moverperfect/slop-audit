@@ -34,6 +34,8 @@ import json
 import pathlib
 import sys
 
+from l1_analyzer.boundary import boundary
+
 # THE DRIVER'S OWN RULE, IMPORTED RATHER THAN COPIED. This script spelled out its own
 # reading of what a row holds, and the two drifted within a morning: `what_this_row_still_owes`
 # learned that a coverage share above zero is evidence a suite executed, because seven C# rows
@@ -65,31 +67,51 @@ THE_FOUR_LISTS = {"Java": "Java.txt", "Python": "Python.txt",
                   "TypeScript": "TypeScript.txt", "C#": "Csharp.txt"}
 
 
-def the_panel() -> dict[str, list[str]]:
-    """The 75 repositories each language was drawn with, from the panel's own four lists."""
+@boundary
+def the_four_lists() -> list[tuple[str, str, str]]:
+    """Each language, the list it was drawn from, and that list's text. It reads and decides
+    nothing: how many names a list must hold is decided by `the_panel` below."""
+    return [(language, str(PANEL / filename), (PANEL / filename).read_text())
+            for language, filename in THE_FOUR_LISTS.items()]
+
+
+def the_panel(lists: list[tuple[str, str, str]]) -> dict[str, list[str]]:
+    """The 75 repositories each language was drawn with, from the panel's own four lists.
+
+    Pure: it reads the text it is handed and opens nothing."""
     out: dict[str, list[str]] = {}
-    for language, filename in THE_FOUR_LISTS.items():
-        listed = PANEL / filename
-        names = [line.strip() for line in listed.read_text().splitlines() if "/" in line]
+    for language, where, text in lists:
+        names = [line.strip() for line in text.splitlines() if "/" in line]
         if len(names) != 75:
-            raise SystemExit(f"{listed} holds {len(names)} names and the panel draws 75 per "
+            raise SystemExit(f"{where} holds {len(names)} names and the panel draws 75 per "
                              f"language. Rebuild it from samples_v2.json before counting.")
         out[language] = names
     return out
 
 
-def every_kept_result() -> dict[str, pathlib.Path]:
-    """The newest result file for each repository, keyed by its file-name spelling."""
-    newest: dict[str, pathlib.Path] = {}
+@boundary
+def every_result_file() -> list[tuple[str, pathlib.Path, float]]:
+    """Every result file any lane has kept, with its repository key and when it was written.
+
+    It obtains data and decides nothing: which of two files for one repository counts is
+    decided by `every_kept_result` below, over the times obtained here."""
+    found: list[tuple[str, pathlib.Path, float]] = []
     for store in STORES:
         here = WORK / store
         if not here.is_dir():
             continue
-        for found in sorted(here.glob("*.json")) + sorted(here.glob("*/*.json")):
-            key = found.stem.lower()
-            if key not in newest or found.stat().st_mtime > newest[key].stat().st_mtime:
-                newest[key] = found
-    return newest
+        for path in sorted(here.glob("*.json")) + sorted(here.glob("*/*.json")):
+            found.append((path.stem.lower(), path, path.stat().st_mtime))
+    return found
+
+
+def every_kept_result(found: list[tuple[str, pathlib.Path, float]]) -> dict[str, pathlib.Path]:
+    """The newest result file for each repository, keyed by its file-name spelling. Pure."""
+    newest: dict[str, tuple[pathlib.Path, float]] = {}
+    for key, path, when in found:
+        if key not in newest or when > newest[key][1]:
+            newest[key] = (path, when)
+    return {key: path for key, (path, _when) in newest.items()}
 
 
 def how_a_result_file_might_be_named(full_name: str) -> tuple[str, ...]:
@@ -97,16 +119,31 @@ def how_a_result_file_might_be_named(full_name: str) -> tuple[str, ...]:
     return (f"{owner}__{repo}".lower(), f"{owner}_{repo}".lower())
 
 
-def what_this_row_holds(result: pathlib.Path) -> tuple[str, list[str]] | None:
+@boundary
+def what_a_result_file_says(result: pathlib.Path) -> str | None:
+    """One result file's text, or nothing when it cannot be read. It reads and decides
+    nothing: a file that is not there and a file that will not open are the same answer to
+    "what does this row say", which is that it says nothing."""
+    try:
+        return result.read_text()
+    except OSError:
+        return None
+
+
+def what_this_row_holds(said: str | None) -> tuple[str, list[str]] | None:
     """(the verdict, what this row still owes), from the driver's own rule.
 
     `install.installed`, and not the top-level `installed` key, which does not exist. Reading
     it there returns None for every row, which reads as "not installed" and would have
     reported the whole panel uninstalled.
+
+    Pure: it reads the text it is handed and opens nothing.
     """
+    if said is None:
+        return None
     try:
-        row = json.loads(result.read_text())
-    except (OSError, json.JSONDecodeError):
+        row = json.loads(said)
+    except json.JSONDecodeError:
         return None
     install = row.get("install")
     panel = row.get("panel")
@@ -123,7 +160,8 @@ def what_this_row_holds(result: pathlib.Path) -> tuple[str, list[str]] | None:
 
 
 def main() -> int:
-    panel, results = the_panel(), every_kept_result()
+    panel = the_panel(the_four_lists())
+    results = every_kept_result(every_result_file())
     lines: list[str] = []
     finished_everywhere = 0
     for language, drawn in sorted(panel.items()):
@@ -131,7 +169,7 @@ def main() -> int:
         for full_name in sorted(drawn):
             result = next((results[key] for key in how_a_result_file_might_be_named(full_name)
                            if key in results), None)
-            held = what_this_row_holds(result) if result else None
+            held = what_this_row_holds(what_a_result_file_says(result)) if result else None
             if held is None:
                 absent.append(full_name)
                 continue

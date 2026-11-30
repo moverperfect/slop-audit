@@ -608,9 +608,14 @@ SEED_VARIABLE = "SLOP_AUDIT_SEQUENCER_SEED"
 # A sequencer is a class jest instantiates and asks to sort. The four methods are the whole
 # interface, and they are written out rather than inherited from @jest/test-sequencer, which
 # would be another package to install and another version to match.
+#
+# The variable's name is spliced in by `replace` rather than by an f-string or percent
+# formatting, because this body is JavaScript and every brace in it would have to be doubled
+# for the first and the one real `%` operator doubled for the second. The written file then
+# reads exactly as it reads here.
 _SEQUENCER_SOURCE = """// Written by the Slop Audit harness. Puts jest's test files in a
 // seeded random order, so L1.20 can run the same suite five times in five different orders.
-const seed = Number(process.env.%s || 1);
+const seed = Number(process.env.SLOP_AUDIT_SEED_VARIABLE || 1);
 function shuffled(tests, state) {
   const copy = tests.slice();
   for (let index = copy.length - 1; index > 0; index--) {
@@ -623,13 +628,13 @@ function shuffled(tests, state) {
   return copy;
 }
 class SlopAuditSequencer {
-  sort(tests) { return shuffled(tests, (seed * 2654435761) %% 0x7fffffff); }
+  sort(tests) { return shuffled(tests, (seed * 2654435761) % 0x7fffffff); }
   shard(tests) { return tests; }
   allFailedTests(tests) { return this.sort(tests); }
   cacheResults() {}
 }
 module.exports = SlopAuditSequencer;
-""" % SEED_VARIABLE
+""".replace("SLOP_AUDIT_SEED_VARIABLE", SEED_VARIABLE)
 
 
 @boundary

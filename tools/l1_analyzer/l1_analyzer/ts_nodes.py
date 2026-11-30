@@ -401,6 +401,53 @@ def c_declarator_name(node: Node | None) -> str:
     return ""
 
 
+def c_function_declarator(node: Node) -> Node | None:
+    """The `function_declarator` of a C function definition.
+
+    C hangs the name and the parameter list off a declarator chain rather than off the
+    definition, and a function returning a pointer wraps that chain in one or more
+    `pointer_declarator`s (`struct Store *get(struct Store *s)`). Walking the chain is what
+    lets every reader agree on which parameters and which name belong to one function."""
+    declarator = node.child_by_field_name("declarator")
+    while declarator is not None and declarator.type != "function_declarator":
+        declarator = declarator.child_by_field_name("declarator")
+    return declarator
+
+
+def function_label(node: Node) -> str:
+    """The declared name of a function node, in any of the nine languages.
+
+    Eight of them put it on a `name` field. C does not, and reading `name` alone returns
+    nothing for every C function, which is harmless while no C function is counted and a
+    silent contract break the moment one is.
+
+    It lives here rather than beside one caller because which child of a function node
+    carries its name is a fact about each grammar, and two copies of a grammar fact cannot
+    disagree honestly, only drift. That is `c_declarator_name`'s argument, applied again."""
+    named = node.child_by_field_name("name")
+    if named is not None:
+        return text(named)
+    declarator = c_function_declarator(node)
+    inner = declarator.child_by_field_name("declarator") if declarator is not None else None
+    while inner is not None and inner.type != "identifier":
+        inner = inner.child_by_field_name("declarator")
+    return text(inner) if inner is not None else ""
+
+
+def enclosing_function(ref: Node, sp: LangSpec) -> Node | None:
+    """The nearest function node above this reference, or None at module or class level.
+
+    Walked over the parent chain rather than by searching down from the root, because a
+    reference knows its own ancestors and a search would have to visit every function in
+    the file to find the one that holds it."""
+    cur: Node | None = ref.parent
+    while cur is not None:
+        if cur.type in sp["func_types"]:
+            return cur
+        cur = cur.parent
+    return None
+
+
 def slice_text(src: bytes, node: Node | None) -> str | None:
     """A node's source text sliced out of the buffer, or nothing for an absent node.
 

@@ -25,12 +25,16 @@ and of unknown size. `counted` carries that fact, and an uncounted partition is 
 from the coarse test, because an unknown count is a limit of ours and D is a claim about
 the audited code.
 
-The roll-up ADDS discriminators and does not multiply. Two states that decide the same
-branch multiply, and this version does not compose across states at all; within one state
-it sums the distinct discriminators, which is a lower bound on the true partition. Both are
-under-counts, and under-counting is the safe direction for a measure that only ever
-accuses: it can miss a coarse partition, never invent one. Every report that quotes the
-number says so.
+WITHIN ONE STATE THE ROLL-UP ADDS; ACROSS STATES THE COMPOSER MULTIPLIES. `roll_up` sums
+the distinct discriminators of one state, which is a lower bound on that state's own
+partition. `compose` then multiplies those partitions per function, because two states
+deciding inside one function cross: four states of three classes each need 81 cases and not
+twelve. A product of sums is therefore a floor, and under-counting is the safe direction for
+a measure that only ever accuses: it can miss a coarse partition, never invent one.
+
+The same product is a ceiling in the other direction, because it assumes every combination
+of classes is reachable and some combinations are not. Both bounds hold at once, in opposite
+directions, and neither is the figure. Every report that quotes the number says so.
 """
 
 from __future__ import annotations
@@ -319,6 +323,130 @@ def partition_summary(findings: list[Finding]) -> dict[str, object]:
         "ordered_classes": sorted(f["partition"]["classes"] for f in counted if f["partition"]["ordered"]),
         "unordered_classes": sorted(f["partition"]["classes"] for f in counted if not f["partition"]["ordered"]),
     }
+
+
+class Discriminator(TypedDict):
+    """One distinct split of one state's domain, and the function whose decision reads it.
+
+    `classes` is 0 and `counted` is False when the split's width could not be recovered, or
+    when the state it belongs to resolved PROMISCUOUS or UNRESOLVED. A function that reads
+    any of those has no case count, which is a different fact from having a small one.
+
+    `function` is empty for a reference at module or class level, outside every function.
+    Those are grouped together under that empty name rather than dropped, because a
+    module-level decision still costs cases and dropping it would report a count that left
+    them out."""
+    file: str
+    function: str
+    state: str
+    key: str
+    classes: int
+    counted: bool
+
+
+class FunctionCases(TypedDict):
+    """How many cases exhaustive coverage of one function needs.
+
+    `cases` is 0 when `counted` is False, because there is no number to report."""
+    file: str
+    function: str
+    cases: int
+    splits: int
+    counted: bool
+
+
+class CaseSummary(TypedDict):
+    """What exhaustive coverage of a repository would cost, function by function.
+
+    `cases` is the sum over the functions that have a count, because each function is
+    covered exhaustively on its own. `uncounted` is the number that have none, and a reader
+    who is handed `cases` without `uncounted` beside it has been handed a floor dressed as a
+    total."""
+    functions: int
+    counted: int
+    uncounted: int
+    cases: int
+    widest: list[FunctionCases]
+
+
+def discriminators_of(reaches: list[Reach], enclosing: list[str], file: str, state: str,
+                      verdict: str, drives_decision: bool) -> list[Discriminator]:
+    """Every split this state imposes, attributed to the function holding each reference.
+
+    `enclosing` names the function each reference sits in, one entry per reference, in the
+    order the reaches were built. The classifier holds both lists already, so this stays a
+    pure mapping over them and needs no tree.
+
+    De-duplicated per function and per discriminator key. `if S:` written twice in one
+    function is one split; the same test in two functions costs each of them its own cases,
+    because each is covered on its own.
+
+    A state that decides nothing contributes nothing, whatever its verdict. A state that
+    decides something and resolved PROMISCUOUS or UNRESOLVED contributes one uncounted split
+    to every function that reads it, which is what makes those functions uncountable rather
+    than cheap."""
+    if not drives_decision:
+        return []
+    out: list[Discriminator] = []
+    seen: set[tuple[str, str]] = set()
+    if verdict != NEUTRAL:
+        for fn in enclosing:
+            if (fn, state) in seen:
+                continue
+            seen.add((fn, state))
+            out.append({"file": file, "function": fn, "state": state, "key": verdict,
+                        "classes": 0, "counted": False})
+        return out
+    # No reach at all is a one-value domain: a declared constant, or a constant this
+    # package builds, settled before any reference was read. One value is one class, which
+    # imposes no split and costs no case, so there is nothing to attribute. It is checked
+    # here rather than left to the loop because `enclosing` has one entry per reference and
+    # would pair against nothing, and a strict zip is how that mismatch stays an error
+    # instead of a silent truncation.
+    if not reaches:
+        return []
+    for reach, fn in zip(reaches, enclosing, strict=True):
+        if reach["kind"] != FINITE or (fn, reach["key"]) in seen:
+            continue
+        seen.add((fn, reach["key"]))
+        out.append({"file": file, "function": fn, "state": state, "key": reach["key"],
+                    "classes": reach["classes"], "counted": reach["counted"]})
+    return out
+
+
+def compose(discriminators: list[Discriminator], widest: int) -> CaseSummary:
+    """The case count of each function: the product of the distinct splits its decisions read.
+
+    PRODUCT, not sum. Two states deciding inside one function multiply, because exhaustive
+    coverage has to cross their classes: four states of three classes each need 81 cases and
+    not twelve. `roll_up` sums within one state, which is a lower bound on that state's own
+    partition, so a product of those sums is a lower bound on the function's true count.
+
+    It is a ceiling in the other direction at the same time, because a product assumes every
+    combination of classes is reachable and some combinations are not. Both bounds hold at
+    once, in opposite directions, and neither is the figure. Every report quoting the number
+    says so.
+
+    One uncounted split takes the whole function's count with it, and `widest` caps the
+    listed functions so a report over a large repository stays readable."""
+    groups: dict[tuple[str, str], list[Discriminator]] = {}
+    for d in discriminators:
+        groups.setdefault((d["file"], d["function"]), []).append(d)
+    rows: list[FunctionCases] = []
+    for (file, function), ds in groups.items():
+        counted = all(d["counted"] for d in ds)
+        cases = 1
+        if counted:
+            for d in ds:
+                cases *= max(d["classes"], 1)
+        rows.append({"file": file, "function": function,
+                     "cases": cases if counted else 0, "splits": len(ds), "counted": counted})
+    rows.sort(key=lambda r: (-r["cases"], r["file"], r["function"]))
+    counted_rows = [r for r in rows if r["counted"]]
+    return {"functions": len(rows), "counted": len(counted_rows),
+            "uncounted": len(rows) - len(counted_rows),
+            "cases": sum(r["cases"] for r in counted_rows),
+            "widest": rows[:widest]}
 
 
 # ------------------------------------------------------------------------

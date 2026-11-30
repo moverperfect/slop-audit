@@ -53,7 +53,7 @@ from typing import TypedDict
 
 from tree_sitter import Node
 
-from l1_analyzer import incomplete
+from l1_analyzer import incomplete, ts_nodes
 from l1_analyzer.indicators import (
     _BODY_NODE_TYPES,
     LANG_CFG,
@@ -710,35 +710,17 @@ def _bounded_state_keys(root: Node, rel: str, lang: str, cfg: LangCfg, immutable
     }
 
 def _c_function_declarator(func_node: Node) -> Node | None:
-    """The `function_declarator` of a C function definition.
-
-    C hangs the name and the parameter list off a declarator chain rather than off the
-    definition, and a function returning a pointer wraps that chain in one or more
-    `pointer_declarator`s (`struct Store *get(struct Store *s)`). Walking the chain is what
-    lets the two readers below agree on which parameters and which name belong to one
-    function."""
-    declarator = func_node.child_by_field_name("declarator")
-    while declarator is not None and declarator.type != "function_declarator":
-        declarator = declarator.child_by_field_name("declarator")
-    return declarator
+    """The `function_declarator` of a C function definition, read by the shared reader."""
+    return ts_nodes.c_function_declarator(func_node)
 
 
 def _function_name(node: Node) -> str:
-    """The declared name of a function node, in any of the nine languages.
+    """The declared name of a function node, read by the shared reader.
 
-    Eight of them put it on a `name` field. C does not, and reading `name` alone returned
-    nothing for every C function - harmless while no C function was ever counted, and a
-    silent contract break the moment one was. `mutable_function_names` promises a name for
-    every function `analyze_mutable_state` counts, and a C repository would have reported
-    two counted functions and zero culprits."""
-    named = node.child_by_field_name("name")
-    if named is not None:
-        return _text(named)
-    declarator = _c_function_declarator(node)
-    inner = declarator.child_by_field_name("declarator") if declarator is not None else None
-    while inner is not None and inner.type != "identifier":
-        inner = inner.child_by_field_name("declarator")
-    return _text(inner) if inner is not None else ""
+    It was spelled here and the body moved to ts_nodes beside `c_declarator_name`, for that
+    reader's own stated reason: which child carries a function's name is a fact about each
+    grammar, and two copies of a grammar fact can only drift."""
+    return ts_nodes.function_label(node)
 
 
 def _fixed_receivers(func_node: Node, cfg: LangCfg) -> set[str]:

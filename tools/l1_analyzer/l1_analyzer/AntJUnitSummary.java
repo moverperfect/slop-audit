@@ -59,6 +59,7 @@ public class AntJUnitSummary implements BuildListener {
             UnknownElement placeholder = (UnknownElement) task;
             try {
                 placeholder.maybeConfigure();
+            // honest-code-allow: L1.21.8 - a listener has no result to report, so returning reports nothing: Ant raises this same exception one line further on, where its own reader sees Ant's message rather than ours
             } catch (BuildException leaveItToAnt) {
                 return;
             }
@@ -77,6 +78,8 @@ public class AntJUnitSummary implements BuildListener {
      * They are empty because there is nothing to write in them, not because something is
      * owed: Ant calls each one and discards the return, and a listener that threw from here
      * would end a build over a message it was merely shown.
+     *
+     * honest-code-allow: L1.21.1 - BuildListener is an interface and not an adapter class, so Java requires all seven methods to be declared; six of them have no body to share and no words to put in a table row
      */
     public void buildStarted(BuildEvent event) { }
 

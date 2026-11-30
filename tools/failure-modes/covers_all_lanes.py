@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import pathlib
 
+from l1_analyzer.boundary import boundary
+
 HERE = pathlib.Path("/home/debian")
 PAPER = HERE / "dev/honest/adamzwasserman/slop-audit/openhonest-paper-a-finite-testability"
 
@@ -37,18 +39,24 @@ QUEUES: dict[str, tuple[pathlib.Path, ...]] = {
 # google/guice was in `rows.json` and in four other files all along. There are 561 of these
 # logs in 25 directories across nine of the lanes' passes, and no list of mine would have
 # stayed current with them. So the logs are found by their own two spellings instead.
-def every_per_repository_log() -> set[str]:
-    """Every repository any lane has written a log for, wherever it wrote it."""
+@boundary
+def every_log_file_name() -> list[str]:
+    """The bare name of every per-repository log any lane has written, wherever it wrote it.
+
+    It obtains data and decides nothing: which repository a name belongs to is decided by
+    `every_per_repository_log` below, over names alone."""
     home = pathlib.Path("/home/debian")
-    written: set[str] = set()
+    found: list[str] = []
     for pattern in ("*__*.log", "*_*.log", "*__*.json"):
-        for found in home.glob(f"*/{pattern}"):
-            written.add(_without_its_suffixes(found.name))
-        for found in home.glob(f"*/*/{pattern}"):
-            written.add(_without_its_suffixes(found.name))
-        for found in home.glob(pattern):
-            written.add(_without_its_suffixes(found.name))
-    return written
+        found += [path.name for path in home.glob(f"*/{pattern}")]
+        found += [path.name for path in home.glob(f"*/*/{pattern}")]
+        found += [path.name for path in home.glob(pattern)]
+    return found
+
+
+def every_per_repository_log(names: list[str]) -> set[str]:
+    """Every repository any lane has written a log for, read out of the log names. Pure."""
+    return {_without_its_suffixes(name) for name in names}
 
 
 def _without_its_suffixes(name: str) -> str:
@@ -74,12 +82,18 @@ def how_the_lanes_spell_it(full_name: str) -> set[str]:
     return {f"{owner}/{repo}".lower(), f"{owner}__{repo}".lower(), f"{owner}_{repo}".lower()}
 
 
-def what_a_lane_has_on_a_list(paths: tuple[pathlib.Path, ...]) -> set[str]:
+@boundary
+def what_each_list_says(paths: tuple[pathlib.Path, ...]) -> list[str]:
+    """The text of each queue list that exists, in the order named. A list that is not there
+    contributes nothing, which is the same answer as an empty one: the lane never queued it."""
+    return [path.read_text() for path in paths if path.is_file()]
+
+
+def what_a_lane_has_on_a_list(texts: list[str]) -> set[str]:
+    """Every repository named on the lists whose text is handed in. Pure."""
     held: set[str] = set()
-    for path in paths:
-        if not path.is_file():
-            continue
-        for line in path.read_text().splitlines():
+    for text in texts:
+        for line in text.splitlines():
             if line.strip() and not line.lstrip().startswith("#"):
                 held.add(line.split()[0].strip().lower())
     return held
@@ -96,8 +110,8 @@ def main() -> int:
 
     untouched = 0
     for language, drawn in sorted(panel.items()):
-        queued = what_a_lane_has_on_a_list(QUEUES[language])
-        logged = every_per_repository_log()
+        queued = what_a_lane_has_on_a_list(what_each_list_says(QUEUES[language]))
+        logged = every_per_repository_log(every_log_file_name())
         known = queued | logged
         missing = [name for name in sorted(drawn)
                    if not (how_the_lanes_spell_it(name) & known)]

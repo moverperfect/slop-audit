@@ -21,7 +21,7 @@ import os
 import pathlib
 
 import pytest
-from l1_analyzer import java_build, java_trace
+from l1_analyzer import incomplete, java_build, java_host, java_suite, java_trace
 from l1_analyzer.boundary import boundary
 
 
@@ -286,9 +286,9 @@ def test_gradles_cache_location_reaches_the_build(monkeypatch):
     # no entry for Gradle's, so a Gradle build this harness starts ignored GRADLE_USER_HOME
     # and wrote 17 GB into $HOME/.gradle on a root filesystem at 92 per cent.
     monkeypatch.delenv("GRADLE_USER_HOME", raising=False)
-    assert java_trace._caches() == {}
+    assert java_host._caches() == {}
     monkeypatch.setenv("GRADLE_USER_HOME", "/mnt/bigdisk/caches/gradle")
-    assert java_trace._caches() == {"GRADLE_USER_HOME": "/mnt/bigdisk/caches/gradle"}
+    assert java_host._caches() == {"GRADLE_USER_HOME": "/mnt/bigdisk/caches/gradle"}
 
 
 def test_the_init_script_attaches_lazily(tmp_path):
@@ -297,7 +297,7 @@ def test_the_init_script_attaches_lazily(tmp_path):
     # plugins. apple/pkl stopped building: "Failed to apply plugin 'org.jetbrains.kotlin.jvm'
     # > Gradle#projectsEvaluated(Action) on build ':' cannot be executed in the current
     # context". Bisected on 2026-11-11; the lazy form builds it.
-    script = java_trace._gradle_init(tmp_path / java_trace._PROBE, randomize=False)
+    script = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=False)
     assert "configureEach(attach)" in script
     assert "MissingMethodException" in script, "an old wrapper needs the eager fallback"
 
@@ -308,8 +308,8 @@ def test_the_projects_own_log_is_not_the_builds_diagnosis():
     # whose tests wrote no report quoted a Spring context dump as the reason.
     chatter = ("22:52:43.337 [pool-1-thread-8] DEBUG org.springframework.test.context - "
                "Before test class: context [testException = [null]]")
-    assert java_trace._labelled([chatter]) == []
-    assert java_trace._labelled(["[ERROR] Failed to execute goal surefire:test"]) == [
+    assert java_host._labelled([chatter]) == []
+    assert java_host._labelled(["[ERROR] Failed to execute goal surefire:test"]) == [
         "[ERROR] Failed to execute goal surefire:test"]
 
 
@@ -340,7 +340,7 @@ def test_a_gradle_project_on_junit_4_is_refused_rather_than_reported(tmp_path):
     # what Gradle said about each task.
     build = {"system": "gradle", "command": "gradlew", "how": java_build._SYSTEMS["gradle"],
              "root": tmp_path}
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\ndeclared\t:api:test\n"
         "ran\t:core:test\tJUnitOptions_Decorated\tno-jupiter-engine\n"
         "ran\t:api:test\tJUnitOptions_Decorated\tno-jupiter-engine\n")
@@ -356,7 +356,7 @@ def test_the_platform_alone_is_not_jupiter(tmp_path):
     # five randomized ones.
     build = {"system": "gradle", "command": "gradlew", "how": java_build._SYSTEMS["gradle"],
              "root": tmp_path}
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\n"
         "ran\t:core:test\tJUnitPlatformOptions_Decorated\tno-jupiter-engine\n")
     assert "runs on JUnit Jupiter" in java_trace._order_not_randomized(build, tmp_path)
@@ -411,18 +411,18 @@ def test_the_repository_budget_is_eight_hours_unless_a_run_asks_otherwise(monkey
     """The per-build bound is the honest bound on one suite; this stops sixty-four of them
     multiplying it. wuyouzhuguli/SpringAll ships 64 separate builds, so at the published five
     seeds one row of 300 is 384 build executions."""
-    monkeypatch.delenv(java_trace._BUDGET_VARIABLE, raising=False)
+    monkeypatch.delenv(java_suite._BUDGET_VARIABLE, raising=False)
     assert java_trace._repository_budget() == 28800.0
-    monkeypatch.setenv(java_trace._BUDGET_VARIABLE, "3600")
+    monkeypatch.setenv(java_suite._BUDGET_VARIABLE, "3600")
     assert java_trace._repository_budget() == 3600.0
 
 
 def test_a_repository_budget_that_is_not_a_number_of_seconds_is_refused(monkeypatch):
-    monkeypatch.setenv(java_trace._BUDGET_VARIABLE, "overnight")
+    monkeypatch.setenv(java_suite._BUDGET_VARIABLE, "overnight")
     try:
         java_trace._repository_budget()
-    except Exception as refusal:
-        assert java_trace._BUDGET_VARIABLE in str(refusal)
+    except incomplete.IncompleteCode as refusal:
+        assert java_suite._BUDGET_VARIABLE in str(refusal)
     else:
         raise AssertionError("a value that is not a number of seconds was accepted")
 
@@ -590,7 +590,7 @@ def test_the_record_asks_the_task_graph_and_not_the_whole_build(tmp_path):
     # register Test tasks that `test` never depends on. apple/pkl has 212 of them and `test`
     # asks for 59, so reading every Test task the build HAS made 153 of them "never ran" and
     # withheld both of pkl's bands after it had read 73.8 per cent and a clean 0 of 5.
-    script = java_trace._gradle_init(tmp_path / java_trace._PROBE, randomize=False)
+    script = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=False)
     assert "gradle.taskGraph.whenReady" in script
     assert "graph.allTasks" in script
     assert "projectsEvaluated" not in script, "that read the build and not the invocation"
@@ -602,23 +602,23 @@ def test_a_module_with_no_tests_is_not_a_task_that_could_not_run(tmp_path):
     # executed, so it writes no line and looks exactly like one that could not run.
     # pxb1988/dex2jar is nine test tasks of which two belong to modules with no tests; its
     # suite PASSED and L1.20 was still withheld as an incomplete measurement.
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\ndeclared\t:empty:test\n"
         "ran\t:core:test\tJUnitPlatformOptions\tjunit-jupiter-engine-5.10.2.jar\n")
     (tmp_path / "core" / "build" / "classes" / "java" / "test").mkdir(parents=True)
     (tmp_path / "empty").mkdir()
-    ran = java_trace._test_tasks_that_ran(tmp_path)
+    ran = java_trace._recorded(tmp_path, java_trace._RAN)
     assert java_trace._test_tasks_missing(tmp_path, ran, tmp_path) == ""
 
 
 def test_an_empty_class_directory_is_not_tests_either(tmp_path):
     # Maven and Gradle both create the directory for a module with no tests in it, so the
     # directory existing is not the evidence; a class file in it is.
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\ndeclared\t:empty:test\n"
         "ran\t:core:test\tJUnitPlatformOptions\tjunit-jupiter-engine-5.10.2.jar\n")
     (tmp_path / "empty" / "build" / "classes" / "java" / "test").mkdir(parents=True)
-    ran = java_trace._test_tasks_that_ran(tmp_path)
+    ran = java_trace._recorded(tmp_path, java_trace._RAN)
     assert java_trace._test_tasks_missing(tmp_path, ran, tmp_path) == ""
 
 
@@ -626,22 +626,22 @@ def test_a_band_over_part_of_a_suite_is_withheld(tmp_path):
     # Five clean runs of the test tasks that started says nothing about the ones that did not,
     # and a caveat beside a clean band is read as a clean band by anyone scanning a column of
     # them. The count still goes out, because a repair pass needs to know the suite executed.
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\ndeclared\t:api:test\n"
         "ran\t:core:test\tJUnitPlatformOptions\tjunit-jupiter-engine-5.10.2.jar\n")
     (tmp_path / "api" / "build" / "classes" / "java" / "test" / "p").mkdir(parents=True)
     (tmp_path / "api" / "build" / "classes" / "java" / "test" / "p" / "T.class").write_bytes(
         b"\xca\xfe\xba\xbe")
-    ran = java_trace._test_tasks_that_ran(tmp_path)
+    ran = java_trace._recorded(tmp_path, java_trace._RAN)
     assert java_trace._test_tasks_missing(tmp_path, ran, tmp_path) == (
         "1 of 2 never ran: :api:test")
 
 
 def test_a_band_stands_when_every_declared_task_ran(tmp_path):
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\n"
         "ran\t:core:test\tJUnitPlatformOptions\tjunit-jupiter-engine-5.10.2.jar\n")
-    ran = java_trace._test_tasks_that_ran(tmp_path)
+    ran = java_trace._recorded(tmp_path, java_trace._RAN)
     assert java_trace._test_tasks_missing(tmp_path, ran, tmp_path) == ""
 
 
@@ -653,7 +653,7 @@ def test_a_record_with_tasks_missing_is_our_failure_and_not_their_engine(tmp_pat
     # the refusal read that as a fact about their engine.
     build = {"system": "gradle", "command": "gradlew", "how": java_build._SYSTEMS["gradle"],
              "root": tmp_path}
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\ndeclared\t:api:test\n"
         "ran\t:core:test\tJUnitOptions_Decorated\tno-jupiter-engine\n")
     # :api:test's module compiled test classes, so the task could have run and did not.
@@ -671,7 +671,7 @@ def test_every_declared_task_running_is_a_fact_about_their_build(tmp_path):
     # the project runs on JUnit 4 and the refusal says so.
     build = {"system": "gradle", "command": "gradlew", "how": java_build._SYSTEMS["gradle"],
              "root": tmp_path}
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\n"
         "ran\t:core:test\tJUnitOptions_Decorated\tno-jupiter-engine\n")
     refusal = java_trace._order_not_randomized(build, tmp_path)
@@ -684,16 +684,16 @@ def test_a_build_that_declared_nothing_is_not_read_as_having_run_everything(tmp_
     # refusal still stands on the ran lines alone and says nothing it cannot know.
     build = {"system": "gradle", "command": "gradlew", "how": java_build._SYSTEMS["gradle"],
              "root": tmp_path}
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "ran\t:core:test\tJUnitOptions_Decorated\tno-jupiter-engine\n")
-    assert java_trace._test_tasks_declared(tmp_path) == []
+    assert java_trace._recorded(tmp_path, java_trace._DECLARED) == []
     assert "runs on JUnit Jupiter" in java_trace._order_not_randomized(build, tmp_path)
 
 
 def test_one_test_task_on_jupiter_is_enough_to_randomize(tmp_path):
     build = {"system": "gradle", "command": "gradlew", "how": java_build._SYSTEMS["gradle"],
              "root": tmp_path}
-    (tmp_path / java_trace._PROBE).write_text(
+    (tmp_path / java_suite._PROBE).write_text(
         "declared\t:core:test\ndeclared\t:api:test\n"
         "ran\t:core:test\tJUnitOptions_Decorated\tno-jupiter-engine\n"
         "ran\t:api:test\tJUnitPlatformOptions_Decorated\tjunit-jupiter-engine-5.10.2.jar\n")
@@ -825,21 +825,21 @@ def test_a_timed_out_build_decides_its_whole_seed():
     # cannot finish in the time allowed has not been measured.
     code, _evidence = java_trace._one_seed([
         (0, "Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"),
-        (124, java_trace._NO_REPORTS)])
+        (124, java_suite._NO_REPORTS)])
     assert code == 124
 
 
 def test_a_seed_whose_builds_all_wrote_nothing_carries_their_reasons():
-    code, evidence = java_trace._one_seed([(1, java_trace._NO_REPORTS),
-                                           (1, java_trace._NO_REPORTS)])
-    assert code == 1 and evidence == java_trace._NO_REPORTS
+    code, evidence = java_trace._one_seed([(1, java_suite._NO_REPORTS),
+                                           (1, java_suite._NO_REPORTS)])
+    assert code == 1 and evidence == java_suite._NO_REPORTS
     assert java_trace._ran_tests(evidence) is False
 
 
 def test_a_seed_says_how_many_of_the_builds_were_silent():
     _code, evidence = java_trace._one_seed([
         (0, "Tests run: 2, Failures: 0, Errors: 0, Skipped: 0"),
-        (0, java_trace._NO_REPORTS)])
+        (0, java_suite._NO_REPORTS)])
     assert "1 of this repository's 2 builds ran no tests" in evidence
 
 
@@ -907,7 +907,7 @@ def test_the_previous_seeds_reports_are_deleted_before_the_next_run(tmp_path):
     # counts of the seed before it and be scored as a suite that ran and passed.
     _report(tmp_path, "band.BandTest", tests=7, failures=0, errors=0, skipped=0)
     java_trace._clear_reports(tmp_path, MAVEN)
-    assert java_trace._reports(tmp_path, MAVEN) == []
+    assert java_suite._reports(tmp_path, MAVEN) == []
     assert not java_trace._ran_tests(java_trace._test_evidence(tmp_path, MAVEN))
 
 
@@ -1018,7 +1018,7 @@ def test_the_randomized_and_plain_scripts_are_different_files(tmp_path):
     assert "def randomize = true" in pathlib.Path(two).read_text()
 
 def test_the_init_script_applies_jacoco_at_the_pinned_version(tmp_path):
-    script = java_trace._gradle_init(tmp_path / java_trace._PROBE, randomize=False)
+    script = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=False)
     assert "apply plugin: 'jacoco'" in script
     assert f"toolVersion = '{java_trace._JACOCO_VERSION}'" in script
 
@@ -1027,7 +1027,7 @@ def test_the_init_script_applies_jacoco_to_every_project(tmp_path):
     # Not only to the ones carrying Gradle's `java` plugin, which is the condition that used
     # to guard it. An Android module applies `com.android.library`, which brings in
     # `java-base` and never `java`, so the agent reached none of their unit tests.
-    script = java_trace._gradle_init(tmp_path / java_trace._PROBE, randomize=False)
+    script = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=False)
     assert "withId('java')" not in script
     assert "allprojects" in script
 
@@ -1037,11 +1037,11 @@ def test_the_init_script_randomizes_only_when_the_command_line_asks(tmp_path):
     # two different orders of one suite are two measurements of two things.
     # The flag is a value in the text and not a property Gradle has to carry: `-P` is empty
     # in a buildSrc or an included build and `-D` is null on Gradle 6.9.2, both measured.
-    off = java_trace._gradle_init(tmp_path / java_trace._PROBE, randomize=False)
-    on = java_trace._gradle_init(tmp_path / java_trace._PROBE, randomize=True)
+    off = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=False)
+    on = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=True)
     assert "def randomize = false" in off and "def randomize = true" in on
     assert "ClassOrderer$Random" in on and "MethodOrderer$Random" in on
-    assert str(tmp_path / java_trace._PROBE) in off, "the probe path travels in the text"
+    assert str(tmp_path / java_suite._PROBE) in off, "the probe path travels in the text"
 
 
 def test_android_variant_classes_are_reported_over(tmp_path):
@@ -1146,7 +1146,7 @@ def test_a_suite_that_ran_no_tests_is_not_nought_per_cent_coverage(tmp_path, mon
     data = tmp_path / "jacoco.exec"
 
     # Execution data and compiled classes both present, and no test result anywhere.
-    assert java_trace._reports(tmp_path, MAVEN) == []
+    assert java_suite._reports(tmp_path, MAVEN) == []
     data.write_bytes(b"recorded")
     assert java_trace._exec_files(MAVEN, tmp_path, data) == [data]
     assert java_build._production_classes(tmp_path, frozenset()) == [classes]
@@ -1173,8 +1173,8 @@ def test_each_build_system_is_asked_for_its_own_test_results(tmp_path):
     written.mkdir(parents=True)
     (written / "TEST-band.BandTest.xml").write_text(
         '<testsuite tests="1" failures="0" errors="0" skipped="0"/>')
-    assert len(java_trace._reports(tmp_path, gradle_build)) == 1
-    assert java_trace._reports(tmp_path, MAVEN) == []
+    assert len(java_suite._reports(tmp_path, gradle_build)) == 1
+    assert java_suite._reports(tmp_path, MAVEN) == []
 
 
 def test_a_gradle_test_task_not_called_test_still_wrote_its_results(tmp_path):
@@ -1189,7 +1189,7 @@ def test_a_gradle_test_task_not_called_test_still_wrote_its_results(tmp_path):
         written.mkdir(parents=True)
         (written / "TEST-glide.LoadTest.xml").write_text(
             '<testsuite tests="3" failures="0" errors="0" skipped="0"/>')
-    assert len(java_trace._reports(tmp_path, gradle_build)) == 2
+    assert len(java_suite._reports(tmp_path, gradle_build)) == 2
     assert java_trace._test_evidence(tmp_path, gradle_build) == (
         "Tests run: 6, Failures: 0, Errors: 0, Skipped: 0")
 
@@ -1395,8 +1395,8 @@ def test_one_directory_gives_what_one_report_gave():
 
 
 def test_a_report_with_no_line_counter_leaves_the_line_pair_absent():
-    assert java_trace._summed(['<report name="x"><counter type="BRANCH" missed="1" '
-                               'covered="9"/></report>'])[1] is None
+    assert java_trace._summed([('<report name="x"><counter type="BRANCH" missed="1" '
+                                'covered="9"/></report>')])[1] is None
 
 
 def test_a_skip_inside_a_profile_is_not_this_projects_build():

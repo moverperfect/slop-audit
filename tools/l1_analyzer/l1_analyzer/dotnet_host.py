@@ -28,17 +28,20 @@ from __future__ import annotations
 import os
 import platform
 import re
+import shutil
 import signal
 from pathlib import Path
 
+from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import _run_untrusted
+from l1_analyzer.dotnet_flags import NO_NODE_REUSE
+from l1_analyzer.harness import _run_untrusted
 
-# MSBuild's node reuse, off, on every command this module runs. It is the same flag
-# `csharp_trace` sets on its own commands, and it is set here too because a `dotnet
+# MSBuild's node reuse, off, on every command this module runs, because a `dotnet
 # --list-runtimes` that left a worker node behind would be housekeeping creating the mess it
-# exists to clear.
-_NO_NODE_REUSE = {"MSBUILDDISABLENODEREUSE": "1"}
+# exists to clear. The flag comes from `dotnet_flags`, which owns it: this module kept a
+# second copy of the same dict until 2026-11-16, and `dotnet_flags` was split out in part to
+# end that, so the copy outlived the move that was meant to remove it.
 
 
 # Where this machine keeps its process table, and the fact that not every machine keeps one.
@@ -145,7 +148,7 @@ def runtimes(dotnet: str) -> set[str]:
     A boundary because it runs `dotnet --list-runtimes` and reads what it printed, and
     `platform_wall` below calls it. Sixty seconds, because it is a question about the machine
     and not a build."""
-    listed = _run_untrusted([dotnet, "--list-runtimes"], cwd=Path.cwd(), env=_NO_NODE_REUSE,
+    listed = _run_untrusted([dotnet, "--list-runtimes"], cwd=Path.cwd(), env=NO_NODE_REUSE,
                             timeout_seconds=60)
     return {line.split()[0] for line in listed.stdout.splitlines() if line.split()}
 
@@ -246,7 +249,7 @@ def stop_build_servers(dotnet: str, repo: Path) -> None:
     this harness runs, so there are few nodes to stop, and the stray reaper that would have
     caught the rest asks the host whether it has a process table before it looks.
     """
-    _run_untrusted([dotnet, "build-server", "shutdown"], cwd=repo, env=_NO_NODE_REUSE,
+    _run_untrusted([dotnet, "build-server", "shutdown"], cwd=repo, env=NO_NODE_REUSE,
                    timeout_seconds=30)
     table = process_table(PROCESS_TABLE)
     if table is None:
@@ -265,3 +268,102 @@ def stop_build_servers(dotnet: str, repo: Path) -> None:
             # "already gone" and "not mine" are different facts and a bare `except OSError`
             # would have hidden the second behind the first.
             continue
+
+
+# Where this machine keeps the SDKs that are NOT the one on PATH, one directory per root,
+# each holding its own `dotnet` muxer. A root is a whole installation: `dotnet` resolves an
+# SDK and a runtime from the directory the muxer sits in and nowhere else since .NET 7, so
+# two roots side by side do not see each other and the one on PATH stays exactly what it was.
+#
+# Why there is more than one. 11 of the 72 unmeasured C# repositories pinned an SDK in their
+# own global.json that the installed root could not serve, and `dotnet` then refuses the whole
+# command: "A compatible .NET SDK was not found. Requested SDK version: 11.0.100". Six of the
+# eleven are served by a second root (five asking for 11.0.1xx and Radarr for 10.0.404); the
+# other five ask for something no release feed carries, four of them a 12.0.100-alpha daily
+# build and dotnet/orleans an 11.0.100-rc.3 daily build with "rollForward": "disable". The .NET 11
+# SDK was installed and removed again on 2026-11-11 for a good reason - the NEWEST installed
+# SDK is the default for every repository that ships no global.json, so putting 11 beside 10
+# in /usr/share/dotnet would have re-measured the whole panel under a toolchain none of the
+# earlier rows were read with. A second root costs that nothing: only a repository whose
+# global.json asks for it is ever handed it.
+#
+# On this machine (2026-11-11): /usr/share/dotnet holds 8.0.428, 9.0.320, 10.0.303 and
+# 10.0.403; /opt/dotnet-alt/10 holds 10.0.404, which Radarr pins; /opt/dotnet-alt/11 holds
+# 11.0.100, which App-vNext/Polly, BeyondDimension/SteamTools, icsharpcode/ILSpy and
+# dotnet/roslyn pin. Every root carries the .NET and ASP.NET runtimes 3.1 and 5.0 through its
+# own major, because a test host for net8.0 built by the SDK in one root looks for its runtime
+# in that root too, and because a test project that still targets netcoreapp3.1 or net5.0
+# otherwise ends in "No frameworks were found" rather than in a number. To add an SDK, install
+# it into a new directory under /opt/dotnet-alt with `dotnet-install.sh --install-dir`;
+# nothing here needs editing.
+#
+# One host dependency sits outside the roots. A test project targeting .NET Framework
+# (net35, net452, net472, net48) runs under Mono on Linux or not at all, and VSTest says so:
+# "Could not find 'mono' host. Make sure that 'mono' is installed on the machine and is
+# available in PATH environment variable." pardeike/Harmony multi-targets five Framework
+# versions beside five .NET ones, and the Framework halves aborted its run until Mono
+# 6.8.0.105 was installed on 2026-11-11.
+_ALTERNATE_ROOTS = Path("/opt/dotnet-alt")
+
+_NO_DOTNET = "needs the dotnet SDK in PATH"
+_UNKNOWN_SDK = "an unknown dotnet SDK"
+
+
+@boundary
+def _muxers() -> list[str]:
+    """Every `dotnet` this machine offers, the one on PATH first.
+
+    A boundary because it reads PATH and the filesystem, and `_serving` below calls it.
+
+    PATH first so that a repository the installed root can serve is measured by it, whatever
+    else is on the machine. The alternates follow in sorted order, which puts the lower major
+    before the higher one and keeps a repository on the oldest SDK that will have it."""
+    on_path = shutil.which("dotnet")
+    # Both spellings of the muxer, because the file is `dotnet` on Linux and macOS and
+    # `dotnet.exe` on Windows, and a Windows runner is being stood up for the repositories
+    # whose test host cannot start here. `shutil.which` already knows that; a glob does not,
+    # so an alternate root on that machine would have been invisible.
+    alternates = sorted(str(found) for name in ("dotnet", "dotnet.exe")
+                        for found in _ALTERNATE_ROOTS.glob(f"*/{name}"))
+    return ([on_path] if on_path is not None else []) + alternates
+
+
+def _cannot_serve(roots: int, said: str) -> str:
+    """The refusal for a repository that pins an SDK no root on this machine can serve.
+
+    A sentence rather than a line inside `_serving`, so it can be read as a value. It names
+    how many roots were asked, because "no SDK was found" reads as an empty machine, and it
+    keeps `dotnet`'s own words, because those name the version the repository asked for and
+    this does not go looking for it a second time."""
+    asked = f"the repository's own global.json asks for a .NET SDK none of the {roots} SDK " \
+            f"roots on this machine can serve, so `dotnet` refused the command before " \
+            f"building anything"
+    return f"{asked}: {said}" if said else asked
+
+
+def _serving(repo: Path, timeout_seconds: float) -> tuple[str, str] | str:
+    """The `dotnet` whose root can serve this repository, and the SDK it resolved there - or
+    the reason no root on this machine can serve it.
+
+    `dotnet --version` is the question, asked with `cwd=repo` so the repository's own
+    global.json answers it. The SDK implements rollForward, allowPrerelease, feature bands
+    and the `paths` list, and this reimplements none of it: a root that prints a version can
+    build the repository, and a root that refuses says why. dotnet/orleans pins
+    11.0.100-rc.3.26522.148 with `"rollForward": "disable"` and no root prints a version for
+    it, which is a fact about what that repository asks for rather than about this machine.
+
+    The name goes into every measured details line, so it comes from the probe that chose the
+    root rather than from a second call that might resolve a different one."""
+    muxers = _muxers()
+    if not muxers:
+        return _NO_DOTNET
+    refused = ""
+    for dotnet in muxers:
+        probe = _run_untrusted([dotnet, "--version"], cwd=repo, env=NO_NODE_REUSE,
+                               timeout_seconds=min(timeout_seconds, 60))
+        if probe.returncode == 0:
+            named = toolchain.named(probe.stdout, probe.returncode, unknown=_UNKNOWN_SDK)
+            # `dotnet --version` prints the bare number, so the name says what it is of.
+            return dotnet, (named if named == _UNKNOWN_SDK else f"dotnet {named}")
+        refused = disclosure.tail(probe.stdout, probe.stderr)
+    return _cannot_serve(len(muxers), refused)

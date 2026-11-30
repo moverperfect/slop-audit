@@ -195,10 +195,15 @@ def test_a_partition_whose_count_cannot_be_recovered_is_silence_not_d(tmp_path):
     assert report.grade_summary(_panel(result), BOUND)["grade"] != "D"
 
 
-def test_the_report_says_the_cardinality_does_not_compose_across_states(tmp_path):
-    """Two states that decide the same branch multiply rather than add, and this version
-    does not compose them. A per-state number that is honest beats a composed number that
-    is guessed, but only while the report says which one it is."""
+def test_the_report_says_what_the_composed_case_count_is_worth(tmp_path):
+    """Two states deciding inside one function multiply rather than add, and since
+    2026-11-28 the composer multiplies them. The number is a floor and a ceiling at once, so
+    the report has to say which of those a reader is holding.
+
+    It is a floor because the per-state roll-up adds where the truth multiplies. It is a
+    ceiling because a product assumes every combination of classes can occur, and some
+    cannot. A claim of either one alone would be the half that flatters whoever is quoting
+    it."""
     members = ", ".join(f"'k{i}'" for i in range(BOUND + 4))
     result = _classify(tmp_path, (
         f"MODES = ({members})\n"
@@ -214,14 +219,18 @@ def test_the_report_says_the_cardinality_does_not_compose_across_states(tmp_path
         "        return 1\n"
         "    return 0\n"
     ))
-    assert "does not compose" in str(result["details"])
+    details = str(result["details"])
+    assert "floor and a ceiling" in details
+    assert "sums where the truth multiplies" in details
+    assert "every combination of classes is reachable" in details
     # Against the card, because the card is what the CLI and the site print. This assertion
     # used to run on report_markdown, which had no caller outside this suite, so it proved the
     # sentence existed and not that any reader met it. Moving it here found that the shipped
     # card carried the compose limit only inside the D note, and no repository is graded D, so
     # the claim reached nobody.
     markdown = card.card_markdown(card.build_card("x", "python", _panel(result), ran_tests=False, analyzer_version="test"))
-    assert "does not compose" in markdown
+    assert "floor and a ceiling at once" in markdown
+    assert "need 81 tests and not twelve" in markdown
     # And the silence index is named beside the grade on every card, not only this one.
     assert "reported separately, as silence, and never folded into the grade" in markdown
 

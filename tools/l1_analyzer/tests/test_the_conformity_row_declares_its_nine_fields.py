@@ -12,8 +12,9 @@ the whole argument for publishing a share at all.
 
 import typing
 
+from l1_analyzer.harness import Reading
 from l1_analyzer.honest_code import ConformityRow
-from l1_analyzer.pytest_trace import L1Result, Reading
+from l1_analyzer.pytest_trace import L1Result
 
 _FIELDS = typing.get_type_hints(ConformityRow)
 

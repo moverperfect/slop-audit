@@ -127,7 +127,7 @@ CARD_COPY: dict[str, str] = {
     # every report that module produced and on no card, so the surface people actually read
     # never carried it. Same argument as the silence note beside it: a limit disclosed only
     # when it happens to bite is not disclosed.
-    "compose.note": "Each count of cases above is per piece of data and does not compose. Two pieces that decide the same branch multiply rather than add, so the real number of cases is larger than any figure here. A per-piece number we can stand behind beats a combined one we would be guessing.",
+    "compose.note": "Each count of cases above is per piece of data. The case count for a function multiplies those counts, because two pieces of data deciding inside one function cross: four pieces of three cases each need 81 tests and not twelve. That product is a floor and a ceiling at once, and neither is the figure. It is a floor because the per-piece count adds where the truth multiplies, and a ceiling because it assumes every combination of cases can actually occur, and some cannot. A function reading any piece of data that is unbounded, undecided, or of a width we could not recover carries no count at all, which is a different fact from carrying a small one.",
     # What each silent site means to the reader, and whose move it is next. The two that
     # matter most are opposite: an external boundary is something you can make readable with
     # an explicit contract, and an unmodeled callee is our backlog. A reader who cannot tell

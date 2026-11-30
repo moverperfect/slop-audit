@@ -6,7 +6,7 @@ This module renders nothing. It held two renderers and the model that fed them u
 2026-08-15, when they were deleted: neither had a production caller, card.py has always been
 the one that ships, and three tests were asserting published content against output nobody
 ran. Migrating those assertions to the card is what exposed the content that reached no
-reader at all - the note that cardinalities do not compose, and the reason beside each silent
+reader at all - the note saying what the composed case count is worth, and the reason beside each silent
 site - and both now live in card.py. The mapping function went with the renderers, since
 nothing was left to render its model.
 
@@ -170,6 +170,7 @@ _NO_STATE_READING: StateReading = {
     "silence": {"count": 0, "fraction": 0.0, "by_reason": {}, "sites": []},
     "partition": {}, "census": state_census.uncounted(0),
     "findings": [], "bucketed": {"counts": {}, "paths": []},
+    "cases": {"functions": 0, "counted": 0, "uncounted": 0, "cases": 0, "widest": []},
     "details": "no state reading was produced",
 }
 

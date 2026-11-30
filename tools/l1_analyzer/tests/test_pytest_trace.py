@@ -22,7 +22,7 @@ into `assert f(input) == expected`. That extraction is filed as separate work.
 
 import sys
 
-from l1_analyzer import pytest_trace
+from l1_analyzer import harness, incomplete, pytest_collection, pytest_trace
 
 # --- the refusals that need no fake -------------------------------------------
 
@@ -41,18 +41,18 @@ def test_pytest_summary_reads_the_last_counts_line():
 
 def test_interpreter_selects_the_named_python_over_the_default():
     # None (the named Nothing) resolves to the analyzer's own interpreter; a path is used verbatim.
-    assert pytest_trace._interpreter(None) == sys.executable
-    assert pytest_trace._interpreter("/opt/persistum/.venv/bin/python") == "/opt/persistum/.venv/bin/python"
+    assert harness._interpreter(None) == sys.executable
+    assert harness._interpreter("/opt/persistum/.venv/bin/python") == "/opt/persistum/.venv/bin/python"
 
 
 # --- directory-insensitive interpreter detection, against a real filesystem ----
 
 def test_detect_target_interpreter_finds_a_repo_venv(tmp_path):
-    assert pytest_trace.detect_target_interpreter(tmp_path) is None
+    assert harness.detect_target_interpreter(tmp_path) is None
     venv = tmp_path / ".venv" / "bin"
     venv.mkdir(parents=True)
     (venv / "python").write_text("")   # existence is all detection needs
-    assert pytest_trace.detect_target_interpreter(tmp_path) == str(venv / "python")
+    assert harness.detect_target_interpreter(tmp_path) == str(venv / "python")
 
 
 def test_resolve_interpreter_precedence(tmp_path):
@@ -78,7 +78,7 @@ def test_resolve_via_shim_none_when_no_manager(monkeypatch, tmp_path):
     # real answer. The previous version of this test replaced shutil.which itself, which
     # proved only that the module calls the function the test had just written.
     monkeypatch.setenv("PATH", "")
-    assert pytest_trace.resolve_via_shim(tmp_path, "ruby", 5) == (None, "")
+    assert harness.resolve_via_shim(tmp_path, "ruby", 5) == (None, "")
 
 
 # --- the L1.19 verdict, extracted so it can be asserted without faking a run ----
@@ -234,7 +234,7 @@ def test_the_never_ran_refusal_proves_the_wall_even_when_the_reader_ignores_it()
     said only "no test project built or executed" against five unrelated walls."""
     words = {"unit": "run", "timed_out": "a run timed out", "no_runs": "no runs were made",
              "describe": "runs passed cleanly", "build_failed": "the build did not"}
-    got = pytest_trace.determinism_tally(
+    got = harness.determinism_tally(
         iter([(1, "Determining projects to restore...\nerror NETSDK1100: no runtime")]),
         words,
         lambda _out: False,
@@ -249,7 +249,7 @@ def test_a_tool_that_printed_nothing_adds_no_empty_proof():
     """A refusal reading "...: " is worse than the refusal alone."""
     words = {"unit": "run", "timed_out": "a run timed out", "no_runs": "no runs were made",
              "describe": "runs passed cleanly", "build_failed": "the build did not"}
-    got = pytest_trace.determinism_tally(
+    got = harness.determinism_tally(
         iter([(1, "")]), words, lambda _out: False, lambda out: out,
         lambda _returncode, _output: "nothing ran", lambda _out: False,
         timeout_seconds=300.0)
@@ -373,17 +373,17 @@ def test_a_suite_that_deletes_a_module_it_imported_is_still_measured(tmp_path):
 def test_the_packages_pytest_could_not_find_are_named_most_mentioned_first():
     output = ("E   ModuleNotFoundError: No module named 'torch'\n" * 3
               + "E   ModuleNotFoundError: No module named 'anyascii'\n")
-    assert pytest_trace.missing_imports(output) == ["torch (3)", "anyascii (1)"]
+    assert pytest_collection.missing_imports(output) == ["torch (3)", "anyascii (1)"]
 
 
 def test_a_dotted_module_is_named_by_its_package():
     """google.genai and google.auth are one `pip install`, not two unrelated gaps."""
     output = ("No module named 'google.genai'\nNo module named 'google.auth'\n")
-    assert pytest_trace.missing_imports(output) == ["google (2)"]
+    assert pytest_collection.missing_imports(output) == ["google (2)"]
 
 
 def test_an_import_that_failed_for_another_reason_names_no_package():
-    assert pytest_trace.missing_imports(
+    assert pytest_collection.missing_imports(
         "E   AssertionError: CUDA_HOME is not set") == []
 
 
@@ -446,23 +446,25 @@ def test_the_provenance_says_which_flags_were_dropped_and_stays_silent_otherwise
     assert "refused" in pytest_trace.ran_without(["--import-mode=importlib"])
 
 
-def test_a_suite_that_reads_stdin_while_importing_is_run_again_with_capture_off(tmp_path):
+def test_a_suite_that_reads_stdin_while_importing_is_run_again_with_capture_off():
     said = ("ERROR tests/test_agent.py - io.UnsupportedOperation: redirected stdin is "
             "pseudofile, has no fileno()")
-    added, provenance = pytest_trace.repaired_arguments(said, ["-q", "--import-mode=importlib"], tmp_path)
+    added, provenance = pytest_trace.repaired_arguments(
+        said, ["-q", "--import-mode=importlib"], [])
     assert added == ["-s"]
     assert "-s" in provenance
     assert "stdin" in provenance
 
 
-def test_an_argument_already_in_the_command_line_is_not_added_twice(tmp_path):
+def test_an_argument_already_in_the_command_line_is_not_added_twice():
     said = "io.UnsupportedOperation: redirected stdin is pseudofile, has no fileno()"
-    assert pytest_trace.repaired_arguments(said, ["-q", "-s"], tmp_path) == ([], "")
+    assert pytest_trace.repaired_arguments(said, ["-q", "-s"], []) == ([], "")
 
 
-def test_an_ordinary_run_needs_no_argument_added_so_nothing_is_rerun(tmp_path):
-    assert pytest_trace.repaired_arguments("3 failed, 1219 passed in 10.0s", ["-q"], tmp_path) == ([], "")
-    assert pytest_trace.repaired_arguments("", ["-q"], tmp_path) == ([], "")
+def test_an_ordinary_run_needs_no_argument_added_so_nothing_is_rerun():
+    assert pytest_trace.repaired_arguments(
+        "3 failed, 1219 passed in 10.0s", ["-q"], []) == ([], "")
+    assert pytest_trace.repaired_arguments("", ["-q"], []) == ([], "")
 
 
 def test_dropping_leaves_every_other_argument_in_place():
@@ -544,11 +546,14 @@ def test_a_script_named_like_a_test_sends_the_retry_to_the_projects_own_suite(tm
     pytest imports it, and seven real test modules in tests/. Both of its rows said only
     "pytest hit an internal error"."""
     said = "INTERNALERROR>     sys.exit(0 if passed == total else 1)\nSystemExit: 0"
-    assert pytest_trace.repaired_arguments(said, ["-q"], tmp_path) == ([], "")
-    (tmp_path / "tests").mkdir()
-    added, provenance = pytest_trace.repaired_arguments(said, ["-q"], tmp_path)
+    assert pytest_trace.repaired_arguments(said, ["-q"], []) == ([], "")
+    added, provenance = pytest_trace.repaired_arguments(said, ["-q"], ["tests"])
     assert added == ["tests"]
     assert "tests/ alone" in provenance
+    # The folder list is read off the tree by `collectable_folders`, which is the half this
+    # test used to prove by making the directory. It is proved there now.
+    (tmp_path / "tests").mkdir()
+    assert pytest_trace.collectable_folders(tmp_path) == ["tests"]
 
 
 def test_the_tests_that_never_started_are_counted_apart_from_the_modules(tmp_path):
@@ -581,7 +586,7 @@ def test_a_seed_count_that_is_not_a_count_is_refused(monkeypatch):
     monkeypatch.setenv("PANEL_SEEDS", "some")
     try:
         min(5, pytest_trace.panel_seeds())
-    except Exception as refusal:
+    except incomplete.IncompleteCode as refusal:
         assert "PANEL_SEEDS" in str(refusal)
     else:
         raise AssertionError("a value that is not a count was accepted")

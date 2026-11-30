@@ -19,14 +19,14 @@ one pair of numbers and three sentences.
 """
 
 import pytest
-from l1_analyzer import pytest_trace
+from l1_analyzer import harness, pytest_trace
 
 
 def _verdict(**kwargs):
     """`said`, `lines` and `a_test_ran` default here and nowhere else: a test that is not
     about the evidence line, the line-coverage pair or whether a test ran states none of
     them, and a test about one of them passes it and overrides this."""
-    return pytest_trace.coverage_verdict(
+    return harness.coverage_verdict(
         **{"said": "", "lines": None, "a_test_ran": True, **kwargs}, timeout_seconds=300.0)
 
 

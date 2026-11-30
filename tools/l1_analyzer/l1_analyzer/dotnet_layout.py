@@ -118,7 +118,7 @@ def preferred(found: list[str], runnable: set[str]) -> str:
     in the clone.
 
     `found` is never empty: the caller asks only about a level that holds something."""
-    return sorted(runnable)[0] if runnable else found[0]
+    return min(runnable) if runnable else found[0]
 
 
 @boundary

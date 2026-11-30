@@ -39,6 +39,8 @@ import re
 import sys
 import time
 
+from l1_analyzer.boundary import boundary
+
 LOGS = pathlib.Path("/home/debian/cslane2/logs")
 
 # Each class, as the phrases a reason carries. Ours first, because a reason naming both our
@@ -95,6 +97,7 @@ DRIVER = ("/home/debian/dev/honest/adamzwasserman/slop-audit/"
           "openhonest-paper-a-finite-testability/run_panel.py")
 
 
+@boundary
 def current_instrument() -> str:
     """The digest of the instrument as it stands now, by the driver's own reckoning.
 
@@ -111,16 +114,32 @@ def current_instrument() -> str:
         pathlib.Path(tempfile.mkdtemp()) / "panel_instrument.json")["instrument"])
 
 
-def kept(repo: str) -> dict | None:
+@boundary
+def kept_answers(repo: str) -> list[tuple[str, float]]:
+    """Every kept answer for this repository, as its text and the moment it was written.
+
+    It obtains data and decides nothing: which of them is this repository's answer is decided
+    by `kept` below, over the text obtained here. A file that will not open contributes
+    nothing, which is the same answer as one that is not there."""
+    found: list[tuple[str, float]] = []
+    for path in KEPT.glob(f"*/{repo.replace('/', '__')}.json"):
+        try:
+            found.append((path.read_text(errors="ignore"), path.stat().st_mtime))
+        except OSError:
+            continue
+    return found
+
+
+def kept(answers: list[tuple[str, float]]) -> dict | None:
     """The analyzer's whole answer for this repository, as the runner kept it, with the moment
     it was taken added under `measured_at` so a row can say whether it came from the three
-    hours this box was contended."""
-    for found in KEPT.glob(f"*/{repo.replace('/', '__')}.json"):
+    hours this box was contended. Pure."""
+    for said, when in answers:
         try:
-            whole = json.loads(found.read_text(errors="ignore"))
-        except (OSError, json.JSONDecodeError):
+            whole = json.loads(said)
+        except json.JSONDecodeError:
             continue
-        whole["measured_at"] = found.stat().st_mtime
+        whole["measured_at"] = when
         return whole
     return None
 
@@ -149,8 +168,14 @@ def four_conditions(whole: dict) -> tuple[str, str, str, str, str]:
     return (verdict, str(installed), str(l19), l20, " ".join(said))
 
 
-def read(log: pathlib.Path) -> tuple[str, str, str, str, str]:
-    text = log.read_text(errors="ignore")
+@boundary
+def log_text(log: pathlib.Path) -> str:
+    """One run's log, as written. It reads and decides nothing."""
+    return log.read_text(errors="ignore")
+
+
+def read(text: str) -> tuple[str, str, str, str, str]:
+    """What a text log says about a run, read from the text alone. Pure."""
     verdict = ("RAN" if "VERDICT: RAN" in text
                else "DID NOT RUN" if "VERDICT: DID NOT RUN" in text else "RUNNING")
     installed = re.search(r"installed: (\w+)", text)
@@ -162,25 +187,37 @@ def read(log: pathlib.Path) -> tuple[str, str, str, str, str]:
             found[0][0], found[1][0], f"{found[0][1]} {found[1][1]}")
 
 
-def in_flight() -> set[str]:
-    """Which repositories this lane is measuring right now, from the process table.
+@boundary
+def every_command_line() -> list[list[str]]:
+    """Every process's arguments, from the process table. A process that has gone between the
+    listing and the read contributes nothing. It obtains data and decides nothing."""
+    found: list[list[str]] = []
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            found.append(entry.joinpath("cmdline").read_bytes()
+                         .decode(errors="ignore").split("\0"))
+        except OSError:
+            continue
+    return found
+
+
+def in_flight(command_lines: list[list[str]]) -> set[str]:
+    """Which repositories this lane is measuring right now, read from the process arguments.
 
     A log with no verdict means one of two things, and they are not the same: a run still
     going, or a run this harness stopped. The second is a limit of ours as surely as a timeout
-    is, so it is named and counted rather than left looking like progress."""
-    found = set()
-    for entry in pathlib.Path("/proc").glob("[0-9]*"):
-        try:
-            args = entry.joinpath("cmdline").read_bytes().decode(errors="ignore").split("\0")
-        except OSError:
-            continue
+    is, so it is named and counted rather than left looking like progress.
+
+    Pure: it reads the arguments it is handed and opens nothing."""
+    found: set[str] = set()
+    for args in command_lines:
         if any(piece.endswith("csone.py") for piece in args):
             found.update(piece for piece in args if "/" in piece and not piece.startswith("/"))
     return found
 
 
 def main() -> None:
-    running = in_flight()
+    running = in_flight(every_command_line())
     now = current_instrument()
     rows = []
     # `<name>.1.log` and so on are what a previous attempt said, kept rather than overwritten
@@ -188,7 +225,7 @@ def main() -> None:
     for log in sorted(p for p in LOGS.glob("*.log")
                       if not p.stem.rsplit(".", 1)[-1].isdigit()):
         name = log.stem.replace("__", "/")
-        whole = kept(name)
+        whole = kept(kept_answers(name))
         if whole is not None:
             verdict, installed, l19, l20, reason = four_conditions(whole)
         else:
@@ -197,7 +234,7 @@ def main() -> None:
             # a log still cannot say is whether more is coming. The source is named on the row
             # rather than assumed, because a reader deciding what to re-measure needs to know
             # which rows were judged from a file that was still being written.
-            verdict, installed, l19, l20, reason = read(log)
+            verdict, installed, l19, l20, reason = read(log_text(log))
             reason = f"[read from the log, not from a kept answer] {reason}"
         if verdict == "RUNNING" and name not in running:
             verdict, reason = "DID NOT RUN", "this harness stopped the run before it finished"

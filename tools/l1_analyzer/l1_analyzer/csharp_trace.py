@@ -60,14 +60,12 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from pathlib import Path
 
-from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary
 from l1_analyzer.dotnet_flags import (
     NO_AUDIT,
@@ -78,6 +76,7 @@ from l1_analyzer.dotnet_flags import (
 )
 from l1_analyzer.dotnet_host import (
     PROCESS_TABLE,
+    _serving,
     host_wall,
     process_table,
     reaping_note,
@@ -93,6 +92,13 @@ from l1_analyzer.dotnet_layout import (
     test_modules,
     testing_platform,
 )
+from l1_analyzer.dotnet_output import (
+    _NONZERO_FAILED,
+    _counting,
+    _printed,
+    _ran_tests,
+    _run_summary,
+)
 from l1_analyzer.dotnet_supplied import (
     _CONSOLE_VERSION,
     _COVERLET_VERSION,
@@ -102,13 +108,14 @@ from l1_analyzer.dotnet_supplied import (
     reports_now,
     supplied_tool,
 )
-from l1_analyzer.pytest_trace import (
-    L1Result,
+from l1_analyzer.harness import (
+    _SEEDS,
     _na,
     _run_untrusted,
     coverage_verdict,
     determinism_tally,
 )
+from l1_analyzer.pytest_trace import L1Result
 
 _BRANCHES_VALID = re.compile(r"<coverage[^>]*\bbranches-valid=\"(\d+)\"")
 _BRANCHES_COVERED = re.compile(r"<coverage[^>]*\bbranches-covered=\"(\d+)\"")
@@ -118,113 +125,6 @@ _BRANCHES_COVERED = re.compile(r"<coverage[^>]*\bbranches-covered=\"(\d+)\"")
 # comparison needs a second five-day run to make.
 _LINES_VALID = re.compile(r"<coverage[^>]*\blines-valid=\"(\d+)\"")
 _LINES_COVERED = re.compile(r"<coverage[^>]*\blines-covered=\"(\d+)\"")
-# `dotnet test` prints one of these banners only when the test runner actually executed a
-# suite. Their absence means the build failed or no tests were discovered, not 0/5.
-# `dotnet test` prints "Failed:     2" in its own banner. A non-zero count there is a test
-# that failed; a zero count with a non-zero exit code is the build.
-_NONZERO_FAILED = re.compile(r"Failed:\s*([1-9]\d*)")
-_RAN = ("Passed!", "Failed!", "Passed: ", "Failed: ", "Total tests:", "Passed :", "Failed :")
-
-
-# Where this machine keeps the SDKs that are NOT the one on PATH, one directory per root,
-# each holding its own `dotnet` muxer. A root is a whole installation: `dotnet` resolves an
-# SDK and a runtime from the directory the muxer sits in and nowhere else since .NET 7, so
-# two roots side by side do not see each other and the one on PATH stays exactly what it was.
-#
-# Why there is more than one. 11 of the 72 unmeasured C# repositories pinned an SDK in their
-# own global.json that the installed root could not serve, and `dotnet` then refuses the whole
-# command: "A compatible .NET SDK was not found. Requested SDK version: 11.0.100". Six of the
-# eleven are served by a second root (five asking for 11.0.1xx and Radarr for 10.0.404); the
-# other five ask for something no release feed carries, four of them a 12.0.100-alpha daily
-# build and dotnet/orleans an 11.0.100-rc.3 daily build with "rollForward": "disable". The .NET 11
-# SDK was installed and removed again on 2026-11-11 for a good reason - the NEWEST installed
-# SDK is the default for every repository that ships no global.json, so putting 11 beside 10
-# in /usr/share/dotnet would have re-measured the whole panel under a toolchain none of the
-# earlier rows were read with. A second root costs that nothing: only a repository whose
-# global.json asks for it is ever handed it.
-#
-# On this machine (2026-11-11): /usr/share/dotnet holds 8.0.428, 9.0.320, 10.0.303 and
-# 10.0.403; /opt/dotnet-alt/10 holds 10.0.404, which Radarr pins; /opt/dotnet-alt/11 holds
-# 11.0.100, which App-vNext/Polly, BeyondDimension/SteamTools, icsharpcode/ILSpy and
-# dotnet/roslyn pin. Every root carries the .NET and ASP.NET runtimes 3.1 and 5.0 through its
-# own major, because a test host for net8.0 built by the SDK in one root looks for its runtime
-# in that root too, and because a test project that still targets netcoreapp3.1 or net5.0
-# otherwise ends in "No frameworks were found" rather than in a number. To add an SDK, install
-# it into a new directory under /opt/dotnet-alt with `dotnet-install.sh --install-dir`;
-# nothing here needs editing.
-#
-# One host dependency sits outside the roots. A test project targeting .NET Framework
-# (net35, net452, net472, net48) runs under Mono on Linux or not at all, and VSTest says so:
-# "Could not find 'mono' host. Make sure that 'mono' is installed on the machine and is
-# available in PATH environment variable." pardeike/Harmony multi-targets five Framework
-# versions beside five .NET ones, and the Framework halves aborted its run until Mono
-# 6.8.0.105 was installed on 2026-11-11.
-_ALTERNATE_ROOTS = Path("/opt/dotnet-alt")
-
-_NO_DOTNET = "needs the dotnet SDK in PATH"
-_UNKNOWN_SDK = "an unknown dotnet SDK"
-
-
-@boundary
-def _muxers() -> list[str]:
-    """Every `dotnet` this machine offers, the one on PATH first.
-
-    A boundary because it reads PATH and the filesystem, and `_serving` below calls it.
-
-    PATH first so that a repository the installed root can serve is measured by it, whatever
-    else is on the machine. The alternates follow in sorted order, which puts the lower major
-    before the higher one and keeps a repository on the oldest SDK that will have it."""
-    on_path = shutil.which("dotnet")
-    # Both spellings of the muxer, because the file is `dotnet` on Linux and macOS and
-    # `dotnet.exe` on Windows, and a Windows runner is being stood up for the repositories
-    # whose test host cannot start here. `shutil.which` already knows that; a glob does not,
-    # so an alternate root on that machine would have been invisible.
-    alternates = sorted(str(found) for name in ("dotnet", "dotnet.exe")
-                        for found in _ALTERNATE_ROOTS.glob(f"*/{name}"))
-    return ([on_path] if on_path is not None else []) + alternates
-
-
-def _cannot_serve(roots: int, said: str) -> str:
-    """The refusal for a repository that pins an SDK no root on this machine can serve.
-
-    A sentence rather than a line inside `_serving`, so it can be read as a value. It names
-    how many roots were asked, because "no SDK was found" reads as an empty machine, and it
-    keeps `dotnet`'s own words, because those name the version the repository asked for and
-    this does not go looking for it a second time."""
-    asked = f"the repository's own global.json asks for a .NET SDK none of the {roots} SDK " \
-            f"roots on this machine can serve, so `dotnet` refused the command before " \
-            f"building anything"
-    return f"{asked}: {said}" if said else asked
-
-
-def _serving(repo: Path, timeout_seconds: float) -> tuple[str, str] | str:
-    """The `dotnet` whose root can serve this repository, and the SDK it resolved there - or
-    the reason no root on this machine can serve it.
-
-    `dotnet --version` is the question, asked with `cwd=repo` so the repository's own
-    global.json answers it. The SDK implements rollForward, allowPrerelease, feature bands
-    and the `paths` list, and this reimplements none of it: a root that prints a version can
-    build the repository, and a root that refuses says why. dotnet/orleans pins
-    11.0.100-rc.3.26522.148 with `"rollForward": "disable"` and no root prints a version for
-    it, which is a fact about what that repository asks for rather than about this machine.
-
-    The name goes into every measured details line, so it comes from the probe that chose the
-    root rather than from a second call that might resolve a different one."""
-    muxers = _muxers()
-    if not muxers:
-        return _NO_DOTNET
-    refused = ""
-    for dotnet in muxers:
-        probe = _run_untrusted([dotnet, "--version"], cwd=repo, env=NO_NODE_REUSE,
-                               timeout_seconds=min(timeout_seconds, 60))
-        if probe.returncode == 0:
-            named = toolchain.named(probe.stdout, probe.returncode, unknown=_UNKNOWN_SDK)
-            # `dotnet --version` prints the bare number, so the name says what it is of.
-            return dotnet, (named if named == _UNKNOWN_SDK else f"dotnet {named}")
-        refused = disclosure.tail(probe.stdout, probe.stderr)
-    return _cannot_serve(len(muxers), refused)
-
-
 # Which attribute pair each counter is written with. Cobertura puts both on the <coverage>
 # element, so one reader serves both and the counter is an argument rather than a second copy
 # of the same function. L1.21.1 flagged the copies on 2026-11-10 and was right: the two
@@ -284,18 +184,18 @@ def _all_totals(reports: list[str], counter: str) -> tuple[int, int] | None:
 # before the platform runner started them.
 _SENTENCES: dict[str, tuple[str, str]] = {
     "collector": (
-        f'from `dotnet test --collect "XPlat Code Coverage"`, coverlet {_COVERLET_VERSION} '
-        f'supplied by this harness',
-        f"the suite ran and the coverlet {_COVERLET_VERSION} collector this harness supplied "
-        f"wrote no Cobertura report, so nothing traced the code under test"),
+        (f'from `dotnet test --collect "XPlat Code Coverage"`, coverlet {_COVERLET_VERSION} '
+         f'supplied by this harness'),
+        (f"the suite ran and the coverlet {_COVERLET_VERSION} collector this harness supplied "
+         f"wrote no Cobertura report, so nothing traced the code under test")),
     "console": (
-        f'from the coverlet {_CONSOLE_VERSION} console driver supplied by this harness, '
-        f'instrumenting the built test projects and running `dotnet test --no-build` over '
-        f'them, because this repository opts `dotnet test` into {TESTING_PLATFORM} and no '
-        f'VSTest collector can attach to that runner',
-        f"the suite ran under the coverlet {_CONSOLE_VERSION} console driver this harness "
-        f"supplied and no Cobertura report was written, so nothing traced the code under "
-        f"test"),
+        (f'from the coverlet {_CONSOLE_VERSION} console driver supplied by this harness, '
+         f'instrumenting the built test projects and running `dotnet test --no-build` over '
+         f'them, because this repository opts `dotnet test` into {TESTING_PLATFORM} and no '
+         f'VSTest collector can attach to that runner'),
+        (f"the suite ran under the coverlet {_CONSOLE_VERSION} console driver this harness "
+         f"supplied and no Cobertura report was written, so nothing traced the code under "
+         f"test")),
 }
 
 
@@ -363,18 +263,6 @@ def _coverage_verdict(branches: tuple[int, int] | None, returncode: int, sdk: st
         lines=lines, a_test_ran=a_test_ran)
 
 
-def _printed(stdout: str, stderr: str) -> str:
-    """Both of a run's streams as one text, so a reason printed on either one is read.
-
-    `dotnet test` prints its build and its test banners on stdout and the test host's own
-    refusal to start on stderr, and `disclosure.tail` reads the second stream only when the
-    first is empty. Cysharp/UniTask ended on stdout with "A total of 1 test files matched the
-    specified pattern" while stderr named the .NET 7 runtime its test host needs and could not
-    find, so the refusal kept the line saying a run began and threw away the line saying why
-    it stopped. Devolutions/UniGetUI and MathewSachin/Captura refused the same way."""
-    return f"{stdout}\n{stderr}"
-
-
 # What a run says when nothing executed, and what that costs if it is read as a measurement.
 # Coverlet writes its report when the test session closes, whether or not a test ran, so a
 # test host that failed to start leaves a report counting zero covered branches out of
@@ -384,14 +272,25 @@ _NOTHING_RAN = ("`dotnet test` printed no run summary, so no test executed; a re
                 "a run that executed nothing counts zero for every branch in the tree")
 
 
-def _per_project_note(ran: int, named: int) -> str:
-    """The clause a measured row carries when the suite was run project by project. No I/O.
+# The two disclosures a partial C# count carries, one row per route, because written as two
+# functions they left the same shape behind once the words were erased. Each row is the words
+# that function pasted in. The unit differs with the route: the VSTest path runs a test
+# project the solution names, the console path runs a built module.
+_PARTIAL_NOTES = {
+    "project": ("run against {ran} of the {of} test projects the solution names, one at a "
+                "time, because a run against the whole solution built nothing"),
+    "module": ("counted over {ran} of the {of} built test modules, because the others started "
+               "no test on this host"),
+}
+
+
+def _partial_note(ran: int, of: int, route: str) -> str:
+    """The clause a measured row carries when the count is over part of a tree. No I/O.
 
     The denominator is the point. A figure from 4 of a solution's 11 test projects is a real
     measurement of a smaller thing, and a reader who is not told the denominator reads it as
     the whole suite."""
-    return (f", run against {ran} of the {named} test projects the solution names, one at a "
-            f"time, because a run against the whole solution built nothing")
+    return ", " + _PARTIAL_NOTES[route].format(ran=ran, of=of)
 
 
 
@@ -497,7 +396,7 @@ def _suite(dotnet: str, repo: Path, target: str, testing_platform: bool,
     return (subprocess.CompletedProcess(named, _combined_code(codes),
                                         "\n".join(spoken) + f"\n{ran} of {len(named)} test "
                                         f"projects named by {target} ran", ""),
-            _per_project_note(ran, len(named)) if ran else "")
+            _partial_note(ran, len(named), "project") if ran else "")
 
 
 def _vstest_run(dotnet: str, repo: Path, target: str, directory: str,
@@ -598,8 +497,8 @@ def _platform_run(dotnet: str, repo: Path, target: str, directory: str,
     # row.
     return (_traced_modules(dotnet, driver, repo, modules, directory, started,
                             timeout_seconds),
-            f", instrumenting {len(modules)} built test "
-            f"{'module' if len(modules) == 1 else 'modules'}")
+            (f", instrumenting {len(modules)} built test "
+             f"{'module' if len(modules) == 1 else 'modules'}"))
 
 
 def _combined_code(codes: list[int]) -> int:
@@ -770,101 +669,6 @@ def _reports_of(driver: str, dotnet: str, repo: Path, target: str,
                      for report in sorted(Path(directory).rglob("coverage.cobertura.xml"))], note
 
 
-# One `dotnet test` run summary and the target framework it belongs to. The runner prints one
-# of these per framework, each ending in the assembly and its target: "Passed!  - Failed: 0,
-# Passed: 2645, Skipped: 0, Total: 2645, Duration: 2m 14s - MahApps.Metro.Tests.dll (net6.0)".
-_RUN_SUMMARY_LINE = re.compile(r"^\s*(Passed|Failed)!.*?\(([^()]+)\)\s*$", re.MULTILINE)
-
-
-def _across_targets(output: str) -> str:
-    """Every target framework this run reported, with what each one said, or nothing when it
-    reported fewer than two. No I/O, so it is a value.
-
-    A multi-targeted suite prints one summary per framework and the tail keeps the end, so a
-    reader of the row saw whichever came last. MahApps/MahApps.Metro builds for net462, net6.0,
-    net8.0-windows and net9.0-windows; net462 and net6.0 each passed 2,645 tests and the two
-    newer targets fail real assertions, so the run exits non-zero because tests failed and
-    "0 of 1 runs passed cleanly" is honest. What a reader could not do was reconcile that count
-    with the "Passed! - Failed: 0, Passed: 2645" the tail had kept. Measured on a Windows
-    runner on 2026-11-12.
-
-    Nothing for a single-target suite, whose tail already says everything there is to say."""
-    found = _RUN_SUMMARY_LINE.findall(output)
-    if len(found) < 2:
-        return ""
-    said = ", ".join(f"{target} {verdict.lower()}" for verdict, target in found)
-    return f" | across {len(found)} target frameworks: {said}"
-
-
-def _run_summary(output: str) -> str:
-    """What one `dotnet test` run said, for a refusal or for the list of runs that failed.
-
-    The END of the output. This passed `_first_line` until 2026-11-10, and `dotnet test`
-    opens with "Determining projects to restore...", so every failing run was described by a
-    line that says only that the command started. Three C# repositories re-measured that day
-    reported `0/5` runs passed with that sentence against all three. `dotnet test` prints its
-    counts last, as "Failed! - Failed: 3, Passed: 40".
-
-    And every target framework the run reported, after the tail, because the end of the output
-    is one framework's summary when a suite multi-targets. See `_across_targets`.
-    """
-    return disclosure.tail(output, "") + _across_targets(output)
-
-
-def _ran_tests(output: str) -> bool:
-    """True when `dotnet test` actually built and ran a suite, false when nothing ran (a build
-    error, a test host that would not start, or a project with no discovered tests).
-
-    Both indicators ask it. For L1.20 it separates a real determinism data point from a suite
-    that never executed. For L1.19 it decides whether a Cobertura report is evidence at all:
-    coverlet writes one when the session closes whether or not a test ran, so a report alone
-    does not say that anything was traced."""
-    return any(marker in output for marker in _RAN)
-
-
-# HOW MANY TESTS ONE `dotnet test` RUN REPORTED. The runner prints its summary once per
-# target framework, so a multi-targeted suite prints several and they sum:
-# "Passed!  - Failed: 0, Passed: 2645, Skipped: 0, Total: 2645, Duration: 2m 14s".
-#
-# `_RAN`, `_RUN_SUMMARY_LINE` and `_NONZERO_FAILED` all read that line already and none of
-# them kept the number, so a kept answer could say a suite passed and not say how many tests
-# did. `_run_summary` is appended only on a refusal or a failed run, so the counts survived
-# exactly when the suite did badly and vanished when it passed. The count is the most direct
-# evidence that a suite executed, which is the only question a repair pass asks. The C# lane
-# had to run three suites a second time by hand on 2026-11-13 to answer it, because not one
-# of the 75 kept answers held a count.
-_RUN_TOTAL = re.compile(r"\bTotal:\s*(\d+)")
-
-
-def _tests_counted(output: str) -> int | None:
-    """How many tests this run reported, summed over every framework's summary, or None when
-    the run printed no count. Reads a string and decides nothing else."""
-    found = [int(number) for number in _RUN_TOTAL.findall(output)]
-    return sum(found) if found else None
-
-
-def _counting(runs: Iterable[tuple[int, str]], into: list[int]) -> Iterator[tuple[int, str]]:
-    """Each run passed straight through, with the count it reported appended to `into`.
-
-    AT MODULE LEVEL AND NOT INSIDE THE VERDICT, because `_determinism_verdict` may hold no
-    loop of its own: `test_neither_language_keeps_a_loop_of_its_own` parses that function and
-    fails on any `for` or `while`, since a language that keeps its own loop is a language that
-    can drift on any of the four rules the shared tally owns. This loop counts tests and not
-    runs, and the guard cannot tell the difference, which is the right way round for a guard
-    on the rule the whole panel rests on.
-
-    A generator, so the tally still decides when to stop reading. `determinism_tally` stops
-    once a run proves the suite cannot run, and `outcomes` MAKES each run as it is read, so
-    anything eager here runs a stranger's suite five times to learn what the first run
-    settled.
-    """
-    for code, output in runs:
-        found = _tests_counted(output)
-        if found is not None:
-            into.append(found)
-        yield code, output
-
-
 def _determinism_verdict(outcomes: Iterable[tuple[int, str]], sdk: str,
                          timeout_seconds: float) -> L1Result:
     """L1.20 for C# from finished `dotnet test` runs. See pytest_trace.determinism_tally for
@@ -939,16 +743,6 @@ def _determinism_verdict(outcomes: Iterable[tuple[int, str]], sdk: str,
     return tallied
 
 
-# How many runs a repair pass makes, when it is not the five the registered definition asks
-# for. The authoritative panel is re-run with one repository in flight on an idle box, because
-# L1.20 under contention records the host's load as the project's flakiness; during a repair
-# pass the only question is whether the suite executes at all, and five runs of it answer the
-# same question as one while stranding five times as many processes. Unset means five, so the
-# final run is untouched. The Python lane reads the same name inside `determinism_tally`; both
-# cap the same count and the lower of the two wins.
-_SEEDS = "PANEL_SEEDS"
-
-
 def _requested(runs: int) -> int:
     """How many runs to make: what the caller asked for, or fewer when a repair pass says so.
     Reads the environment, decides nothing else."""
@@ -997,17 +791,8 @@ def _which_failed(failed: list[str], of: int) -> list[str]:
     repeating it would push the reason out of a tail that keeps the end."""
     if not failed or len(failed) >= of:
         return []
-    return [f"{len(failed)} of the {of} built test hosts exited non-zero: "
-            f"{', '.join(sorted(set(failed)))}"]
-
-
-def _per_module_note(ran: int, of: int) -> str:
-    """The clause a row carries when the count is over some of a tree's test modules. No I/O.
-
-    The same disclosure `_per_project_note` makes for the VSTest path, in the words of this
-    one: there the unit is a test project the solution names, here it is a built module."""
-    return (f", counted over {ran} of the {of} built test modules, because the others started "
-            f"no test on this host")
+    return [(f"{len(failed)} of the {of} built test hosts exited non-zero: "
+             f"{', '.join(sorted(set(failed)))}")]
 
 
 def _module_outcomes(dotnet: str, repo: Path, target: str, runs: int,
@@ -1061,7 +846,7 @@ def _module_outcomes(dotnet: str, repo: Path, target: str, runs: int,
                     failed.append(_framework_of(module))
             spoken.append(f"[{module.stem}] {printed_one}")
         if 0 < ran < len(modules):
-            partial.append(_per_module_note(ran, len(modules)))
+            partial.append(_partial_note(ran, len(modules), "module"))
         # Which hosts exited non-zero, last, so the refusal keeps it. A repository that
         # multi-targets runs one host per framework and a count of 0 says nothing about which:
         # MahApps/MahApps.Metro builds for net9.0-windows, net8.0-windows, net6.0-windows and

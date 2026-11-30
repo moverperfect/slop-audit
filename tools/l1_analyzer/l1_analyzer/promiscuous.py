@@ -273,6 +273,16 @@ def _written_fields(method: Node, lang: str, cfg: LangCfg) -> set[str]:
     return out
 
 
+def fields_written_in(node: Node, lang: str, cfg: LangCfg) -> frozenset[str]:
+    """Every field assigned through `self` or `this` anywhere under this node.
+
+    Public because L1.19 asks the same question of a whole class that L1.18p asks of one
+    method, and the answer has to come from one reader. Two readers of "which fields does
+    other code write" would be the same value with two owners and nothing checking they
+    agree."""
+    return frozenset(_written_fields(node, lang, cfg))
+
+
 def _takes_unbounded(method: Node, row: Promiscuity, lang: str) -> bool:
     """Whether any parameter of this method accepts a countably infinite set of values.
 

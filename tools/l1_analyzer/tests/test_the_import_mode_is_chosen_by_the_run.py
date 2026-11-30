@@ -22,48 +22,46 @@ arrives there as `tests` and no name it returns ever carries a dot.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from l1_analyzer import pytest_trace
+from l1_analyzer import pytest_collection
 
 
 def test_the_fixed_flag_is_gone_from_every_invocation():
     for shipping_pytest_cov in (True, False):
-        assert "--import-mode=importlib" not in pytest_trace.pytest_arguments(shipping_pytest_cov)
+        assert "--import-mode=importlib" not in pytest_collection.pytest_arguments(shipping_pytest_cov)
 
 
-def test_a_dotted_test_package_asks_for_importlib(tmp_path):
-    added, said = pytest_trace.repaired_arguments(
+def test_a_dotted_test_package_asks_for_importlib():
+    added, said = pytest_collection.repaired_arguments(
         "ERROR tests/unit/test_a.py\nE   ModuleNotFoundError: No module named 'tests.unit'",
-        [], tmp_path)
+        [], [])
     assert added == ["--import-mode=importlib"]
     assert "dotted test package" in said
 
 
-def test_a_bare_sibling_import_does_not_ask_for_importlib(tmp_path):
+def test_a_bare_sibling_import_does_not_ask_for_importlib():
     """learn-claude-code's own case: importlib is what breaks this, so the repair that fires
     on a dotted name must stay silent here. A repair that fired would lose the six tests
     again, on the retry rather than the first run."""
-    added, said = pytest_trace.repaired_arguments(
+    added, said = pytest_collection.repaired_arguments(
         "tests/test_subprocess_output_encoding.py:12: in <module>\n"
         "    from test_skill_loading import load_lesson\n"
         "E   ModuleNotFoundError: No module named 'test_skill_loading'",
-        [], tmp_path)
+        [], [])
     assert added == []
     assert said == ""
 
 
-def test_the_flag_is_not_added_twice_when_a_retry_already_holds_it(tmp_path):
-    added, _said = pytest_trace.repaired_arguments(
-        "No module named 'tests.unit'", ["--import-mode=importlib"], tmp_path)
+def test_the_flag_is_not_added_twice_when_a_retry_already_holds_it():
+    added, _said = pytest_collection.repaired_arguments(
+        "No module named 'tests.unit'", ["--import-mode=importlib"], [])
     assert added == []
 
 
 def test_the_whole_name_pattern_keeps_the_dots_the_stripped_one_drops():
     output = "No module named 'tests.unit'"
-    assert pytest_trace._MISSING_WHOLE_NAME.findall(output) == ["tests.unit"]
-    assert pytest_trace._MISSING.findall(output) == ["tests"]
-    assert not any("." in name for name in pytest_trace.missing_imports(output))
+    assert pytest_collection._MISSING_WHOLE_NAME.findall(output) == ["tests.unit"]
+    assert pytest_collection._MISSING.findall(output) == ["tests"]
+    assert not any("." in name for name in pytest_collection.missing_imports(output))
 
 
 def test_both_of_pytest_s_stdin_refusals_ask_for_the_same_flag():
@@ -77,9 +75,9 @@ def test_both_of_pytest_s_stdin_refusals_ask_for_the_same_flag():
     offered. Found on 2026-11-13 by a fixture built to reach the repair bound: it read stdin,
     and the harness never offered it the flag its own table names.
     """
-    for said in ("E   OSError: pytest: reading from stdin while output is captured!  "
-                 "Consider using `-s`.",
+    for said in (("E   OSError: pytest: reading from stdin while output is captured!  "
+                  "Consider using `-s`."),
                  "ValueError: redirected stdin is pseudofile, has no fileno()"):
-        added, why = pytest_trace.repaired_arguments(said, [], Path("."))
+        added, why = pytest_collection.repaired_arguments(said, [], [])
         assert added == ["-s"], said
         assert "reads stdin" in why

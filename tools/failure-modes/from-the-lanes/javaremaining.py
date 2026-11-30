@@ -27,6 +27,8 @@ import subprocess
 import sys
 from typing import TypedDict
 
+from l1_analyzer.boundary import boundary
+
 LOGS = pathlib.Path.home() / "javalogs"
 PAPER = pathlib.Path("/home/debian/dev/honest/adamzwasserman/slop-audit/"
                      "openhonest-paper-a-finite-testability")
@@ -34,6 +36,7 @@ PAPER = pathlib.Path("/home/debian/dev/honest/adamzwasserman/slop-audit/"
 _STAMPED = re.compile(r"^\s*instrument: ([0-9a-f]{16})", re.M)
 
 
+@boundary
 def instrument_now() -> str:
     """The digest of the analyzer and the driver as they stand, from the driver's own function.
 
@@ -59,13 +62,10 @@ def stamps(body: str) -> frozenset[str]:
     return frozenset(_STAMPED.findall(body))
 
 
-def being_measured() -> frozenset[str]:
-    """The repositories a measurement is running against right now.
-
-    Left out of the owed list, because a queue that cannot see them starts a second
-    measurement of the same repository beside the first: two builds in one checkout tree, two
-    sets of Gradle daemons, and two rows where one was asked for. In flight is a third state
-    beside answered and owed, and it is temporary, so nothing is recorded about it."""
+@boundary
+def the_process_list() -> str:
+    """Every process's arguments, as `ps` prints them. It obtains data and decides nothing:
+    which of those lines is a measurement is decided by `being_measured` below."""
     try:
         listing = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True,
                                  timeout=30, check=False).stdout
@@ -79,6 +79,18 @@ def being_measured() -> frozenset[str]:
         raise SystemExit(f"cannot read the process list ({exc}), so what is measuring now is "
                          "unknown and an owed list would start a second run of a live "
                          "repository") from exc
+    return listing
+
+
+def being_measured(listing: str) -> frozenset[str]:
+    """The repositories a measurement is running against right now.
+
+    Left out of the owed list, because a queue that cannot see them starts a second
+    measurement of the same repository beside the first: two builds in one checkout tree, two
+    sets of Gradle daemons, and two rows where one was asked for. In flight is a third state
+    beside answered and owed, and it is temporary, so nothing is recorded about it.
+
+    Pure: it reads the listing it is handed and runs nothing."""
     found: set[str] = set()
     for line in listing.splitlines():
         if "runone.py" not in line or "uv run" not in line:
@@ -203,7 +215,7 @@ _SETTLES = ("RAN", "THEIRS")
 def main(listed: pathlib.Path) -> None:
     wanted = [line.strip() for line in listed.read_text().splitlines()
               if line.strip() and not line.startswith("#")]
-    running = being_measured()
+    running = being_measured(the_process_list())
     measured: dict[str, list[str]] = {}
     seen: dict[str, list[Observed]] = {}
     now = instrument_now()

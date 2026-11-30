@@ -17,27 +17,35 @@ import json
 import pathlib
 import sys
 
+from l1_analyzer.boundary import boundary
+
 HERE = pathlib.Path("/home/debian/dev/honest/adamzwasserman/slop-audit/"
                     "openhonest-paper-a-finite-testability")
 LIST = pathlib.Path("/home/debian/tslane/repos.txt")
 LANGUAGE = "TypeScript"
 
 
-def panel_set() -> set[str]:
-    """Every repository of this lane's language that the panel names."""
-    corpus = json.loads((HERE / "corpus_v2.json").read_text())
+@boundary
+def the_panels_json() -> tuple[str, str]:
+    """The corpus and the sample draw, as text. It reads and decides nothing."""
+    return ((HERE / "corpus_v2.json").read_text(), (HERE / "samples_v2.json").read_text())
+
+
+def panel_set(corpus_said: str, samples_said: str) -> set[str]:
+    """Every repository of this lane's language that the panel names. Pure."""
+    corpus = json.loads(corpus_said)
     rows = (corpus if isinstance(corpus, list)
             else corpus.get("repositories") or corpus.get("rows") or [])
     language = {row["full_name"]: str(row.get("language")) for row in rows
                 if isinstance(row, dict) and row.get("full_name")}
-    samples = json.loads((HERE / "samples_v2.json").read_text())["samples"]
+    samples = json.loads(samples_said)["samples"]
     named = [name for which in sorted(samples) for name in samples[which]]
     return {name for name in named if language.get(name) == LANGUAGE}
 
 
 def main(argv: list[str]) -> int:
     quiet = "--quiet" in argv
-    wanted = panel_set()
+    wanted = panel_set(*the_panels_json())
     held = set(LIST.read_text().split())
     missing = sorted(wanted - held)
     foreign = sorted(held - wanted)

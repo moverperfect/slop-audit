@@ -43,17 +43,21 @@ def test_the_line_numbers_are_numbers():
 def test_both_builders_write_exactly_these_fields():
     """The check that keeps the declaration honest as the builders change. Reading them from
     the source rather than restating them here: a list written twice is the defect this file
-    exists about."""
+    exists about.
+
+    `_finding` became `_state_read` on 2026-11-28, when the splits a state imposes on each
+    function started coming back beside the finding. The builders this reads are the same two,
+    and the dict carrying the per-function splits has no state key, so it is not one of them."""
     import ast
     import pathlib
 
     source = (pathlib.Path(__file__).resolve().parents[1]
               / "l1_analyzer" / "state_bounds.py").read_text()
     builder = next(n for n in ast.walk(ast.parse(source))
-                   if isinstance(n, ast.FunctionDef) and n.name == "_finding")
+                   if isinstance(n, ast.FunctionDef) and n.name == "_state_read")
     written = [{k.value for k in d.keys if isinstance(k, ast.Constant)}
                for d in ast.walk(builder) if isinstance(d, ast.Dict) and d.keys]
     returned = [w for w in written if "state" in w]
-    assert returned, "no dict in _finding carries a state key any more"
+    assert returned, "no dict in _state_read carries a state key any more"
     for fields in returned:
         assert fields == _BUILT_BY_STATE_BOUNDS

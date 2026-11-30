@@ -24,35 +24,55 @@ import ast
 import pathlib
 import sys
 
+from l1_analyzer.boundary import boundary
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent
 INVENTORY = REPO / "tests-inventory.txt"
 TEST_DIRECTORIES = ("tools/l1_analyzer/tests", "validation/tests")
 
 
-def test_names() -> list[str]:
-    """`path::function` for every test this repository defines, sorted."""
-    found: list[str] = []
+@boundary
+def test_sources() -> list[tuple[str, str]]:
+    """Every test file this repository holds, as its repository-relative path and its text.
+
+    It obtains data and decides nothing: which of those names is a test is decided below,
+    with no filesystem under it."""
+    out: list[tuple[str, str]] = []
     for directory in TEST_DIRECTORIES:
         root = REPO / directory
         if not root.is_dir():
             continue
         for source in sorted(root.rglob("test_*.py")):
-            where = source.relative_to(REPO).as_posix()
-            try:
-                tree = ast.parse(source.read_text(errors="replace"))
-            except SyntaxError:
-                print(f"{where} does not parse; nothing counted from it", file=sys.stderr)
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if node.name.startswith("test_"):
-                        found.append(f"{where}::{node.name}")
-    return sorted(set(found))
+            out.append((source.relative_to(REPO).as_posix(), source.read_text(errors="replace")))
+    return out
+
+
+def test_names(sources: list[tuple[str, str]]) -> tuple[list[str], list[str]]:
+    """`path::function` for every test defined in `sources`, sorted, and the files that did
+    not parse.
+
+    Pure. The unparsed files are returned rather than printed, because a reader of this
+    function's answer cannot see a message the function sent somewhere else."""
+    found: list[str] = []
+    unparsed: list[str] = []
+    for where, text in sources:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            unparsed.append(where)
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("test_"):
+                    found.append(f"{where}::{node.name}")
+    return sorted(set(found)), unparsed
 
 
 def main(argv: list[str]) -> int:
-    now = test_names()
+    now, unparsed = test_names(test_sources())
+    for where in unparsed:
+        print(f"{where} does not parse; nothing counted from it", file=sys.stderr)
     if "--check" not in argv:
         INVENTORY.write_text("\n".join(now) + "\n")
         print(f"wrote {INVENTORY}: {len(now)} tests")

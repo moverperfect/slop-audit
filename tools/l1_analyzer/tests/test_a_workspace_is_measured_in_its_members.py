@@ -18,7 +18,7 @@ must behave exactly as it did before, because every other repository in the pane
 
 from __future__ import annotations
 
-from l1_analyzer import pytest_trace
+from l1_analyzer import pytest_collection, pytest_trace
 
 A_PASSING_ROOT_RUN = "3 passed in 0.42s"
 
@@ -38,7 +38,7 @@ def _a_workspace(root, members: tuple[str, ...], with_tests: tuple[str, ...]) ->
 def test_the_members_that_hold_a_suite_are_named_and_the_others_are_not(tmp_path):
     _a_workspace(tmp_path, ("lib/*",), ("lib/one", "lib/two"))
     (tmp_path / "lib" / "three").mkdir(parents=True)
-    assert pytest_trace.workspace_members(tmp_path) == ["lib/one", "lib/two"]
+    assert pytest_collection.workspace_members(tmp_path) == ["lib/one", "lib/two"]
 
 
 def test_a_workspace_is_collected_by_member_even_when_the_root_run_looked_fine(tmp_path):
@@ -48,13 +48,13 @@ def test_a_workspace_is_collected_by_member_even_when_the_root_run_looked_fine(t
     stray = tmp_path / "tests"
     stray.mkdir()
     (stray / "test_root.py").write_text("def test_root():\n    assert True\n")
-    assert pytest_trace.collection_targets(tmp_path, A_PASSING_ROOT_RUN) == ["lib/one", "lib/two"]
+    assert pytest_collection.collection_targets(tmp_path, A_PASSING_ROOT_RUN) == ["lib/one", "lib/two"]
 
 
 def test_a_glob_that_matches_nothing_leaves_the_tree_alone(tmp_path):
     _a_workspace(tmp_path, ("packages/*",), ())
-    assert pytest_trace.workspace_members(tmp_path) == []
-    assert pytest_trace.collection_targets(tmp_path, A_PASSING_ROOT_RUN) == []
+    assert pytest_collection.workspace_members(tmp_path) == []
+    assert pytest_collection.collection_targets(tmp_path, A_PASSING_ROOT_RUN) == []
 
 
 def test_a_tree_that_declares_no_workspace_behaves_exactly_as_before(tmp_path):
@@ -62,9 +62,9 @@ def test_a_tree_that_declares_no_workspace_behaves_exactly_as_before(tmp_path):
     suite = tmp_path / "tests"
     (suite / "unit").mkdir(parents=True)
     (suite / "unit" / "test_a.py").write_text("def test_a():\n    assert True\n")
-    assert pytest_trace.workspace_members(tmp_path) == []
-    assert pytest_trace.collection_targets(tmp_path, A_PASSING_ROOT_RUN) == []
-    assert pytest_trace.collection_targets(tmp_path, "") == ["tests/unit"]
+    assert pytest_collection.workspace_members(tmp_path) == []
+    assert pytest_collection.collection_targets(tmp_path, A_PASSING_ROOT_RUN) == []
+    assert pytest_collection.collection_targets(tmp_path, "") == ["tests/unit"]
 
 
 def test_a_pyproject_that_will_not_parse_as_toml_is_still_read(tmp_path):
@@ -74,7 +74,7 @@ def test_a_pyproject_that_will_not_parse_as_toml_is_still_read(tmp_path):
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "x"\nthis line is not toml at all\n\n'
         '[tool.uv.workspace]\nmembers = ["lib/one"]\n')
-    assert pytest_trace.workspace_members(tmp_path) == ["lib/one"]
+    assert pytest_collection.workspace_members(tmp_path) == ["lib/one"]
 
 
 def test_the_provenance_names_a_workspace_rather_than_a_conftest():

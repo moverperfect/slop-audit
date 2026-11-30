@@ -57,7 +57,7 @@ from pathlib import Path
 
 from l1_analyzer import disclosure, jvm_coverage, supplied
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import L1Result
+from l1_analyzer.harness import L1Result
 
 # What this repository has to carry for its build to be make's and its tests jtreg's. All
 # three, because each alone is ordinary: plenty of projects ship a `configure`, and a

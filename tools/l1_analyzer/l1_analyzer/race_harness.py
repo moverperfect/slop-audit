@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import _run_untrusted
+from l1_analyzer.harness import _run_untrusted
 
 RACE_OBSERVED = "race-observed"
 NO_RACE_IN_TESTS = "no-race-in-tests"

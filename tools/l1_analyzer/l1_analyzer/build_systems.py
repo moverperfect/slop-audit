@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from l1_analyzer import ant_trace, bazel_trace, jtreg_trace
-from l1_analyzer.pytest_trace import L1Result
+from l1_analyzer.harness import L1Result
 
 
 class Driver(TypedDict):

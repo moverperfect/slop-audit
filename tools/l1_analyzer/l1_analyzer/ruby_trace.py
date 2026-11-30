@@ -32,8 +32,7 @@ from typing import TypedDict
 
 from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary, text_or_empty
-from l1_analyzer.pytest_trace import (
-    L1Result,
+from l1_analyzer.harness import (
     _first_line,
     _na,
     _run_untrusted,
@@ -41,6 +40,7 @@ from l1_analyzer.pytest_trace import (
     determinism_tally,
     resolve_via_shim,
 )
+from l1_analyzer.pytest_trace import L1Result
 
 # One summary line per runner: group(1) is the number of tests that ran, group(0)
 # is the whole line (surfaced verbatim when a seed fails). No summary line at all

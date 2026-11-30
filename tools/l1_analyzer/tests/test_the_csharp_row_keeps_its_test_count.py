@@ -17,7 +17,7 @@ is worded differently, which would be a claim about somebody's suite that we had
 
 from __future__ import annotations
 
-from l1_analyzer import csharp_trace
+from l1_analyzer import csharp_trace, dotnet_output
 
 A_PASSING_RUN = ("Passed!  - Failed: 0, Passed: 12, Skipped: 0, Total: 12, "
                  "Duration: 1 s - X.Tests.dll (net10.0)")
@@ -27,17 +27,17 @@ TWO_FRAMEWORKS = (
 
 
 def test_one_summary_line_is_counted():
-    assert csharp_trace._tests_counted(A_PASSING_RUN) == 12
+    assert dotnet_output._tests_counted(A_PASSING_RUN) == 12
 
 
 def test_a_multi_targeted_suite_sums_its_frameworks():
     """Two frameworks are two summaries of two different runs of the same tests, and the
     suite reported both, so the row reports both."""
-    assert csharp_trace._tests_counted(TWO_FRAMEWORKS) == 20
+    assert dotnet_output._tests_counted(TWO_FRAMEWORKS) == 20
 
 
 def test_a_run_that_printed_no_count_is_counted_as_nothing():
-    assert csharp_trace._tests_counted("MSBUILD : error MSB1009: Project file does not exist.") is None
+    assert dotnet_output._tests_counted("MSBUILD : error MSB1009: Project file does not exist.") is None
 
 
 def test_the_row_reports_the_count_and_still_tallies_the_runs():

@@ -169,7 +169,7 @@ def _cfg_edge(edges: list[tuple[CfgNode, CfgNode]], u: CfgNode | None, v: CfgNod
         edges.append((u, v))
 
 
-def _build_block(edges: list, counter: Iterator[int], block: Node | None, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
+def _build_block(edges: list[tuple[CfgNode, CfgNode]], counter: Iterator[int], block: Node | None, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
     for stmt in block.named_children if block is not None else []:
         if stmt.type in _SIMPLE_SKIP:
             continue
@@ -177,7 +177,7 @@ def _build_block(edges: list, counter: Iterator[int], block: Node | None, cur: C
     return cur
 
 
-def _build_stmt(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
+def _build_stmt(edges: list[tuple[CfgNode, CfgNode]], counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
     kind = stmt.type
     if kind == "return_statement":
         _cfg_edge(edges, cur, _EXIT)
@@ -200,7 +200,7 @@ def _build_stmt(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | 
     return cur  # straight-line statement: collapsed
 
 
-def _cfg_if(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
+def _cfg_if(edges: list[tuple[CfgNode, CfgNode]], counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
     merge = next(counter)
 
     def arm(block_node: Node | None) -> bool:
@@ -227,7 +227,7 @@ def _cfg_if(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | None
     return merge if reached else None
 
 
-def _cfg_loop(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
+def _cfg_loop(edges: list[tuple[CfgNode, CfgNode]], counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
     header = next(counter)
     _cfg_edge(edges, cur, header)
     after = next(counter)
@@ -240,7 +240,7 @@ def _cfg_loop(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | No
     return after
 
 
-def _cfg_match(edges: list, counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
+def _cfg_match(edges: list[tuple[CfgNode, CfgNode]], counter: Iterator[int], stmt: Node, cur: CfgNode | None, brk: CfgNode | None, cont: CfgNode | None) -> CfgNode | None:
     merge = next(counter)
     arms = 0
     body = stmt.child_by_field_name("body")

@@ -52,12 +52,7 @@ from typing import Literal
 
 from l1_analyzer import disclosure, jvm_coverage
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import (
-    L1Result,
-    RunWords,
-    coverage_verdict,
-    determinism_tally,
-)
+from l1_analyzer.harness import L1Result, RunWords, coverage_verdict, determinism_tally
 
 # What says a repository's build is Bazel's. Either module file, because Bazel is in the
 # middle of moving from WORKSPACE to MODULE.bazel and a repository may ship both.
@@ -144,10 +139,10 @@ _EXECUTED = re.compile(r"Executed (\d+) out of (\d+) tests?")
 # question is the same one and only the way of asking differs.
 JUPITER_ENGINE = jvm_coverage.JUPITER_ENGINE
 
-_JUPITER_ORDER = ("-Djunit.jupiter.testclass.order.default="
-                  "org.junit.jupiter.api.ClassOrderer$Random",
-                  "-Djunit.jupiter.testmethod.order.default="
-                  "org.junit.jupiter.api.MethodOrderer$Random")
+_JUPITER_ORDER = (("-Djunit.jupiter.testclass.order.default="
+                   "org.junit.jupiter.api.ClassOrderer$Random"),
+                  ("-Djunit.jupiter.testmethod.order.default="
+                   "org.junit.jupiter.api.MethodOrderer$Random"))
 
 
 def recognises(repo: Path) -> bool:

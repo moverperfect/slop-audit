@@ -18,6 +18,7 @@ from l1_analyzer import (
     dotnet_flags,
     dotnet_host,
     dotnet_layout,
+    dotnet_output,
     dotnet_supplied,
 )
 from l1_analyzer.boundary import boundary
@@ -139,8 +140,8 @@ def test_a_run_where_the_suite_never_executed_is_not_a_determinism_result():
 def test_the_run_that_never_executed_carries_what_dotnet_printed():
     """Eleven of the 22 C# rows measured on 2026-11-10 said only "no test project built or
     executed" and none said which of five unrelated walls the run hit."""
-    outcomes = [(1, "Determining projects to restore...\n"
-                    "error MSB4278: The imported file VCTargetsPath does not exist\n")]
+    outcomes = [(1, ("Determining projects to restore...\n"
+                     "error MSB4278: The imported file VCTargetsPath does not exist\n"))]
     r = csharp_trace._determinism_verdict(outcomes, "dotnet 10.0.403", 300.0)
     assert "MSB4278" in r["details"]
 
@@ -351,10 +352,10 @@ def test_an_sdk_no_root_can_serve_names_the_roots_and_keeps_dotnets_words():
     found" would read as an empty machine; the count and `dotnet`'s own line say which
     version was asked for and that three roots were tried."""
     said = "A compatible .NET SDK was not found. | Requested SDK version: 11.0.100"
-    refusal = csharp_trace._cannot_serve(3, said)
+    refusal = dotnet_host._cannot_serve(3, said)
     assert "3 SDK roots" in refusal and "global.json" in refusal
     assert said in refusal
-    assert csharp_trace._cannot_serve(1, "").endswith("building anything")
+    assert dotnet_host._cannot_serve(1, "").endswith("building anything")
 
 
 def test_a_tree_with_no_project_file_is_an_absence_with_its_own_reason(tmp_path):
@@ -497,7 +498,7 @@ def test_a_figure_from_part_of_a_suite_carries_its_denominator():
     A reader not told the denominator reads it as the whole suite."""
     part = csharp_trace._coverage_verdict((2, 4), 0, "dotnet 10.0.403", 300.0, "", None,
                                           "collector", True,
-                                          csharp_trace._per_project_note(4, 11), tests_only=True)
+                                          csharp_trace._partial_note(4, 11, "project"), tests_only=True)
     assert "4 of the 11 test projects" in part["details"]
 
 
@@ -577,7 +578,7 @@ def test_a_count_over_part_of_a_suite_carries_no_band():
     exactly like 5 of 5 over nine. A caveat in the prose beside a clean band is read as a
     clean band, because a reader comparing the column never sees the sentence."""
     whole = {"value": "5/5", "band": "Healthy", "details": "5 of 5 runs passed cleanly"}
-    got = csharp_trace._withheld(whole, [csharp_trace._per_project_note(2, 9)], "")
+    got = csharp_trace._withheld(whole, [csharp_trace._partial_note(2, 9, "project")], "")
     assert got["value"] == "5/5"
     assert got["band"] == "n/a"
     assert "2 of the 9 test projects" in got["details"]
@@ -752,7 +753,7 @@ def test_both_spellings_of_the_muxer_are_looked_for():
     """The file is `dotnet` on Linux and macOS and `dotnet.exe` on Windows. A glob for one
     name would make an alternate SDK root on the Windows runner invisible."""
     import inspect
-    source = inspect.getsource(csharp_trace._muxers)
+    source = inspect.getsource(dotnet_host._muxers)
     assert '"dotnet", "dotnet.exe"' in source
 
 
@@ -923,7 +924,7 @@ def test_a_single_target_suite_says_nothing_extra():
     would push the reason out of a tail that keeps the end."""
     output = ("Passed!  - Failed: 0, Passed: 12, Skipped: 0, Total: 12 - "
               "Foo.Tests.dll (net10.0)\n")
-    assert csharp_trace._across_targets(output) == ""
+    assert dotnet_output._across_targets(output) == ""
     assert "across" not in csharp_trace._run_summary(output)
 
 
@@ -953,7 +954,7 @@ def test_a_count_over_some_of_a_trees_modules_says_over_how_many():
     rest made the attempt non-zero while every test that ran had passed, which the shared
     tally reads as a build that failed and answers with no count: Harmony had 49.5 per cent
     coverage proving its suite ran and nothing at all beside it."""
-    note = csharp_trace._per_module_note(5, 10)
+    note = csharp_trace._partial_note(5, 10, "module")
     assert "over 5 of the 10 built test modules" in note
     clean = {"value": "1/1", "band": "Healthy", "details": "1 of 1 runs passed cleanly"}
     got = csharp_trace._withheld(clean, [note], "")

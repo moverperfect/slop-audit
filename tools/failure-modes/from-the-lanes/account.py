@@ -62,6 +62,7 @@ for name in (LANE / "repos.txt").read_text().split():
                      "inst": None, "l19": None, "l20": None,
                      "short": ["install", "a suite that executed", "L1.19"], "why": ""})
         continue
+    unreadable = ""
     if kept.is_file():
         try:
             whole = json.loads(kept.read_text())
@@ -87,8 +88,12 @@ for name in (LANE / "repos.txt").read_text().split():
                 if (isinstance(block, dict) and isinstance(block.get("value"), str)
                         and A_RUN_COUNT.match(block["value"])):
                     l20 = block["value"]
-        except (OSError, json.JSONDecodeError):
-            pass
+        # AN ANSWER THAT WILL NOT OPEN IS NOT AN ABSENT ANSWER. This caught the failure and
+        # carried on, so a row whose kept JSON was truncated mid-write read exactly like a
+        # row the runner had never reached, and the fallback below then filed it as waiting
+        # on a measurement that had already been taken. The reason goes on the row instead.
+        except (OSError, json.JSONDecodeError) as exc:
+            unreadable = f"{kept.name} would not open ({exc.__class__.__name__})"
     # AND THE LOG WHERE THERE IS NO KEPT ANSWER. runone.py began keeping the whole answer
     # beside each run partway through 2026-11-12, so the earliest measurement rows - echarts,
     # lossless-cut, AdGuardHome and five others - have a log and no JSON. Reading only the
@@ -129,8 +134,10 @@ for name in (LANE / "repos.txt").read_text().split():
     rows.append({"name": name, "complete": complete, "measured": measured or "-",
                  "triaged": triaged or "-", "inst": inst, "l19": l19, "l20": l20,
                  "short": short,
-                 "why": reason_of(LANE / "logs" / f"{safe}.log")
-                        or reason_of(LANE / "fastlogs" / f"{safe}.log")})
+                 "why": " ".join(part for part in (
+                     unreadable,
+                     reason_of(LANE / "logs" / f"{safe}.log")
+                     or reason_of(LANE / "fastlogs" / f"{safe}.log")) if part)})
 
 done = [r for r in rows if r["complete"]]
 print(f"{len(done)} of {len(rows)} repositories have all three readings\n")

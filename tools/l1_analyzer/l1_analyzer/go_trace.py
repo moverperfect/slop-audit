@@ -25,14 +25,14 @@ from pathlib import Path
 
 from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import (
-    L1Result,
+from l1_analyzer.harness import (
     _first_line,
     _na,
     _run_untrusted,
     coverage_band,
     determinism_tally,
 )
+from l1_analyzer.pytest_trace import L1Result
 
 _TOTAL = re.compile(r"total:\s+\(statements\)\s+([\d.]+)%")
 _RAN = ("ok  ", "--- FAIL", "FAIL", "PASS")

@@ -56,11 +56,11 @@ def test_the_note_closes_the_sentence_it_is_joined_to():
 import inspect
 
 import pytest
-from l1_analyzer import pytest_trace
+from l1_analyzer import harness
 
 
 def test_the_shared_coverage_verdict_names_the_timeout_it_was_given():
-    said = pytest_trace.coverage_verdict(
+    said = harness.coverage_verdict(
         said="",
         covered=None, total=None, returncode=124, timeout_seconds=300.0,
         no_report="no report", nothing_to_cover="nothing", how="branches",
@@ -70,7 +70,7 @@ def test_the_shared_coverage_verdict_names_the_timeout_it_was_given():
 
 
 def test_the_shared_determinism_tally_names_it_too():
-    said = pytest_trace.determinism_tally(
+    said = harness.determinism_tally(
         [(124, "")], {"unit": "seed", "timed_out": "a seed timed out", "no_runs": "no runs",
                       "describe": "runs passed",
          "build_failed": "the tests passed and the build did not"},
@@ -83,7 +83,7 @@ def test_the_shared_determinism_tally_names_it_too():
 def test_a_verdict_that_did_not_time_out_says_nothing_about_the_flag():
     """A note on every result is one a reader learns to skip, which is how the one that
     mattered would be missed. It speaks only when the timeout is the reason."""
-    said = pytest_trace.coverage_verdict(
+    said = harness.coverage_verdict(
         said="",
         covered=8, total=10, returncode=0, timeout_seconds=300.0,
         no_report="no report", nothing_to_cover="nothing", how="branches",
@@ -96,5 +96,5 @@ def test_neither_shared_verdict_defaults_the_timeout(shared):
     """The rule the coverage verdict already states about its own sentences: a runner that
     forgets to name its tool is refused rather than handed a generic sentence nobody can act
     on. The number it allowed is the same kind of fact."""
-    parameter = inspect.signature(getattr(pytest_trace, shared)).parameters["timeout_seconds"]
+    parameter = inspect.signature(getattr(harness, shared)).parameters["timeout_seconds"]
     assert parameter.default is inspect.Parameter.empty

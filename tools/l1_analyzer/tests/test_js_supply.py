@@ -206,9 +206,9 @@ def _order(where, seed: int, count: int) -> list[str]:
     JavaScript rather than the file jest is handed."""
     tests = json.dumps([{"path": f"/t/{number}.test.js"} for number in range(count)])
     done = subprocess.run(
-        ["node", "-e", f"const S=require({str(where)!r});"
-                       f"console.log(JSON.stringify(new S().sort({tests}).map(t=>t.path)))"],
-        capture_output=True, text=True, timeout=60,
+        ["node", "-e", (f"const S=require({str(where)!r});"
+                        f"console.log(JSON.stringify(new S().sort({tests}).map(t=>t.path)))")],
+        capture_output=True, text=True, timeout=60, check=False,
         env={**os.environ, js_supply.SEED_VARIABLE: str(seed)})
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)

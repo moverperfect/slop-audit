@@ -374,7 +374,7 @@ def installs() -> list[tuple[str, Path]]:
     list to a decision rather than let the decision reach for it.
 
     The boundary read, named, because `_installed` is private and a caller outside this
-    module needs it: `js_trace.node_choice` takes the installs as an argument so it can be
+    module needs it: `node_host.node_choice` takes the installs as an argument so it can be
     exercised on plain values, which is this package's rule and the one its own test
     enforces."""
     return _installed()

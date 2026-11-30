@@ -36,6 +36,8 @@ import json
 import pathlib
 import re
 
+from l1_analyzer.boundary import boundary
+
 A_RUN_COUNT = re.compile(r"^[0-9]+/[0-9]+$")
 # A share, and nothing else, runs from 0 to 100. Anything larger in that field is the branch
 # count the old fallback published there, which is what dates the row.
@@ -48,7 +50,9 @@ STORES = ("runone", "csone", "installonly", "jvmlane", "verify", "jwork")
 PANEL = pathlib.Path("/home/debian/panel")
 
 
+@boundary
 def every_kept_result() -> list[pathlib.Path]:
+    """Every result file any lane has kept, in store order. It lists and decides nothing."""
     found: list[pathlib.Path] = []
     for store in STORES:
         here = WORK / store
@@ -57,17 +61,25 @@ def every_kept_result() -> list[pathlib.Path]:
     return found
 
 
-def the_language_of_each_repository() -> dict[str, str]:
+@boundary
+def the_panels_lists() -> list[tuple[str, str]]:
+    """Each of the panel's lists, as its stem and its text. It reads and decides nothing."""
+    return [(listed.stem, listed.read_text()) for listed in PANEL.glob("*.txt")]
+
+
+def the_language_of_each_repository(lists: list[tuple[str, str]]) -> dict[str, str]:
     """Which language the panel drew each repository under, keyed by its file-name spelling.
 
     From the panel's own four lists rather than from the row, because a row carries the
     language the lane passed to the analyzer and a row measured under the wrong one would
     then classify itself.
+
+    Pure: it reads the text it is handed and opens nothing.
     """
     out: dict[str, str] = {}
-    for listed in PANEL.glob("*.txt"):
-        language = {"Csharp": "C#"}.get(listed.stem, listed.stem)
-        for line in listed.read_text().splitlines():
+    for stem, text in lists:
+        language = {"Csharp": "C#"}.get(stem, stem)
+        for line in text.splitlines():
             if "/" in line:
                 owner, _, repo = line.strip().partition("/")
                 out[f"{owner}__{repo}".lower()] = language
@@ -76,7 +88,7 @@ def the_language_of_each_repository() -> dict[str, str]:
 
 
 def main() -> int:
-    language_of = the_language_of_each_repository()
+    language_of = the_language_of_each_repository(the_panels_lists())
     read = 0
     stale: dict[str, dict[str, set[str]]] = collections.defaultdict(
         lambda: {"count-as-share": set(), "count-lost": set()})

@@ -13,7 +13,7 @@ produced `published_l19`.
 """
 
 from l1_analyzer import indicators
-from l1_analyzer.pytest_trace import L1Result
+from l1_analyzer.harness import L1Result
 
 # The two readings, as the enumerator and a runtime harness really return them.
 _ENUMERATED: L1Result = {

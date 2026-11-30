@@ -34,11 +34,11 @@ from l1_analyzer import honest_code_markers as markers
 from l1_analyzer import honest_code_references as references
 from l1_analyzer import honest_code_rules as rules
 from l1_analyzer.boundary import boundary
+from l1_analyzer.harness import Reading
 from l1_analyzer.honest_code_embedded import Block, Unexamined, unexamined_blocks
 from l1_analyzer.honest_code_read import Source, read_tree
 from l1_analyzer.honest_code_rules import BROWSER_LANGUAGES, Finding
 from l1_analyzer.lang_spec import LANG_SPEC
-from l1_analyzer.pytest_trace import Reading
 
 # Clauses that are ABOUT tests: how many mocks one carries, how much setup a step needs.
 # Measured over the test files rather than the production ones, because measuring only

@@ -8,19 +8,19 @@ and the arithmetic that turns the reporter's XML into a covered-and-total pair. 
 here so there is one owner of the pinned version rather than three.
 
 WHAT IS HERE AND WHAT IS BORROWED. The JaCoCo jars, the report command and the readers
-that turn JaCoCo's XML into counts already exist in `java_trace`, so they are imported from
-it rather than written again. This file first carried copies of two of them, and the
+that turn JaCoCo's XML into counts already exist in `jacoco`, so they are imported from
+there rather than written again. This file first carried copies of two of them, and the
 package's own test for a rule written twice found both within the hour: `branch_totals`
-against `java_trace._branch_totals`, and the process-group kill against
-`pytest_trace._end_the_tree`. A copy of a rule is two places for one measurement to start
+against the Maven and Gradle lane's reader, and the process-group kill against
+`harness._end_the_tree`. A copy of a rule is two places for one measurement to start
 disagreeing, and the test is right to refuse it.
 
-THE PRICE, which is a real one and is reported rather than hidden. Every name borrowed
-below is private to a file this lane may not edit, so a rename in the Maven and Gradle lane
-breaks this import, and this module is reached from `indicators`, so the break would stop
-every language's audit rather than only this one. The repair is for those seven helpers to
-be public, or to live here, and that is a request to the owner of those files rather than
-something this lane can take.
+THE PRICE WAS PAID ON 2026-11-16, and the paragraph that used to stand here said what it
+cost. Six of these names were private to `java_trace`, a file this lane may not edit, so a
+rename in the Maven and Gradle lane broke this import, and `indicators` reaches this module,
+so the break stopped every language's audit rather than only this one. `java_trace` crossed
+the god-file line that day and the split put five of the six in `jacoco` and the sixth,
+`java_program`, in `java_host`, all public. These are ordinary imports now.
 
 THE AGENT GOES IN THE ENVIRONMENT, not on a build tool's command line. A JVM reads
 JAVA_TOOL_OPTIONS at startup, whatever started it, so a build system this harness has never
@@ -37,42 +37,25 @@ from pathlib import Path
 from typing import TypedDict
 
 from l1_analyzer.boundary import boundary
-from l1_analyzer.java_trace import (
-    _JACOCO_VERSION as JACOCO_VERSION,
-)
-
-# Borrowed from the Maven and Gradle lane, which arrived at every one of these first. See the
-# module docstring for what that costs and whose decision the repair is.
-#
-# `_JACOCO_VERSION` and `_jacoco_jar` pin and fetch the agent and the reporter.
-# `_branch_totals` and `_line_totals` read JaCoCo's counters. `_report_command` builds the
-# reporter's command line. `_java_program` reads the JDK a build will run under.
-from l1_analyzer.java_trace import (
-    _branch_totals as branch_totals,
-)
-from l1_analyzer.java_trace import (
-    _jacoco_jar as jacoco_jar,
-)
-from l1_analyzer.java_trace import (
-    _java_program as java_program,
-)
-from l1_analyzer.java_trace import (
-    _line_totals as line_totals,
-)
-from l1_analyzer.java_trace import (
-    _report_command as report_command,
-)
-from l1_analyzer.pytest_trace import (
-    _na as na,
-)
+from l1_analyzer.harness import _na as na
 
 # The process-group runner every driver here starts a build with. Borrowed for the same
 # reason and at the same price: it runs an untrusted build in a session of its own, hands it
 # `child_environment`'s allowlist rather than this process's whole environment, and reports
 # a run this harness stopped as return code 124.
-from l1_analyzer.pytest_trace import (
-    _run_untrusted as run_untrusted,
+from l1_analyzer.harness import _run_untrusted as run_untrusted
+
+# `JACOCO_VERSION` and `jacoco_jar` pin and fetch the agent and the reporter.
+# `branch_totals` and `line_totals` read JaCoCo's counters. `report_command` builds the
+# reporter's command line. `java_program` reads the JDK a build will run under.
+from l1_analyzer.jacoco import (
+    JACOCO_VERSION,
+    branch_totals,
+    jacoco_jar,
+    line_totals,
+    report_command,
 )
+from l1_analyzer.java_host import java_program
 
 __all__ = [
     "JACOCO_VERSION",

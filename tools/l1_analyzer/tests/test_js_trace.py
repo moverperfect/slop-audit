@@ -28,7 +28,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from l1_analyzer import js_supply, js_targets, js_trace, node_version
+from l1_analyzer import js_supply, js_targets, js_trace, node_host, node_version
 
 _NEEDS_NODE = pytest.mark.skipif(shutil.which("node") is None,
                                  reason="needs a real node on PATH; a stubbed one proves nothing")
@@ -389,10 +389,10 @@ def test_failure_summary_falls_back_to_the_first_line():
 
 def test_nvm_dir_detects_nvm_sh(monkeypatch, tmp_path):
     monkeypatch.setenv("NVM_DIR", str(tmp_path / "nvm"))
-    assert js_trace._nvm_dir() is None                      # no nvm.sh yet
+    assert node_host._nvm_dir() is None                      # no nvm.sh yet
     (tmp_path / "nvm").mkdir()
     (tmp_path / "nvm" / "nvm.sh").write_text("")
-    assert js_trace._nvm_dir() == tmp_path / "nvm"
+    assert node_host._nvm_dir() == tmp_path / "nvm"
 
 
 def test_wrap_sources_nvm_and_preserves_the_command(monkeypatch, tmp_path):

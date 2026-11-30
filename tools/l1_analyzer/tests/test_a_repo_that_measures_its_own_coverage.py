@@ -19,25 +19,25 @@ Python repository, so a reader could not tell a genuine zero from our own collis
 import pathlib
 
 import pytest
-from l1_analyzer import pytest_trace
+from l1_analyzer import pytest_collection, pytest_trace
 
 
 def test_a_target_with_the_plugin_is_told_not_to_start_its_own_coverage():
-    assert pytest_trace._stop_their_coverage(True) == ["--no-cov"]
+    assert pytest_collection._stop_their_coverage(True) == ["--no-cov"]
 
 
 def test_a_target_without_the_plugin_is_told_nothing():
     """The first version of this fix passed the flag unconditionally. A pytest with no
     pytest-cov reads it as an unknown argument and the whole run dies, so a wrong number
     became no number at all. Six of this package's own tests caught it."""
-    assert pytest_trace._stop_their_coverage(False) == []
+    assert pytest_collection._stop_their_coverage(False) == []
 
 
 def test_the_answer_is_handed_in_rather_than_reached_for():
     """The second thing this repository caught. Written to probe the target itself, the
     function could only be tested by replacing a name inside this package, and a test that
     replaces what it is testing passes when the real thing is broken."""
-    source = pathlib.Path(pytest_trace.__file__).read_text()
+    source = pathlib.Path(pytest_collection.__file__).read_text()
     body = source[source.index("def _stop_their_coverage"):]
     body = body[:body.index("\ndef ")]
     assert "_module_available" not in body.split('"""')[-1]

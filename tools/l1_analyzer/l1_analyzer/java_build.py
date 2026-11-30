@@ -319,11 +319,11 @@ def _skip_property_in(pom: str) -> bool | None:
 # failed.
 _SWITCHED_OFF = (
     (lambda pom: _skips_in(pom),
-     "; {} tell Surefire to skip tests, and a property on the command line does not override "
-     "a plugin's own configuration"),
+     ("; {} tell Surefire to skip tests, and a property on the command line does not override "
+      "a plugin's own configuration")),
     (lambda pom: _skip_property_in(pom),
-     "; this project's own build does not run its tests ({} set maven.test.skip or skipTests "
-     "true) and this run passed those properties as false to run them"),
+     ("; this project's own build does not run its tests ({} set maven.test.skip or skipTests "
+      "true) and this run passed those properties as false to run them")),
 )
 
 
