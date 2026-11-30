@@ -363,7 +363,7 @@ fn argument_reach(value: Node, arglist: Node, sp: &LangSpec, closed_sets: &Close
 fn into_the_helper(value: Node, call: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets,
                    cells: Option<i64>, depth: i32, src: &[u8],
                    calls: Option<&CallContext>) -> Option<Reach> {
-    let (fn_node, uses, index) = helper_parameter(value, call, sp, src, calls)?;
+    let (fn_node, uses, index) = callees::helper_parameter(value, call, sp, src, calls)?;
     let Some(calls) = calls else { return None };
     let key = (fn_node.start_byte(), index, cells);
     if !calls.reaches.borrow().contains_key(&key) {
@@ -376,67 +376,6 @@ fn into_the_helper(value: Node, call: Option<Node>, sp: &LangSpec, closed_sets: 
         return Some(flow(call, sp, closed_sets, cells, depth, src, Some(calls)));
     }
     Some(followed.reach)
-}
-
-/// The helper a value is passed to as itself, and that parameter's references inside it.
-fn helper_parameter<'t>(value: Node<'t>, call: Option<Node<'t>>, sp: &LangSpec, src: &[u8],
-                        calls: Option<&CallContext<'t>>) -> Option<(Node<'t>, Vec<Node<'t>>, usize)> {
-    let calls = calls?;
-    if !calls.follow.get() {
-        return None;
-    }
-    if sp.holding_types.contains(&value.kind()) || sp.passthrough_types.contains(&value.kind()) {
-        return None;
-    }
-    let fn_node = callees::callee_function(call, calls, sp, src)?;
-    let args = field(call, sp.call_args)?;
-    let arg_nodes: Vec<Node> = children(args).into_iter()
-        .filter(|c| c.is_named() && c.kind() != "comment")
-        .collect();
-    let index = arg_nodes.iter().position(|a| same(Some(*a), Some(value)))?;
-    let param = callees::parameter(fn_node, index, sp)?;
-    let body = field(Some(fn_node), "body")?;
-    let name = text(Some(param), src);
-    let uses: Vec<Node> = descendants(body).into_iter()
-        .filter(|n| sp.name_reference_types.contains(&n.kind()) && text(Some(*n), src) == name)
-        .filter(|n| same(binding_function(*n, &name, sp, src), Some(fn_node)))
-        .collect();
-    Some((fn_node, uses, index))
-}
-
-/// Whether a reference hands the state to one of this file's helpers that puts it in a
-/// test expression. The state's own references never show that test, so the carried-value
-/// rule, which clears a state none of whose references sits in a test, would clear a
-/// state the helper branches on.
-pub fn tested_in_a_helper(refs: &[Node], sp: &LangSpec, src: &[u8],
-                          calls: Option<&CallContext>) -> bool {
-    for &reference in refs {
-        let Some(parent) = reference.parent() else { continue };
-        if !sp.arglist_types.contains(&parent.kind()) {
-            continue;
-        }
-        let Some((_, uses, _)) = helper_parameter(reference, parent.parent(), sp, src, calls) else {
-            continue;
-        };
-        if uses.iter().any(|u| crate::state::ref_reads::in_test(*u, sp)) {
-            return true;
-        }
-    }
-    false
-}
-
-/// The nearest enclosing function that takes a parameter of this name: the one a
-/// reference to the name means. A nested function with a parameter of its own name
-/// shadows the helper's, and its references are not the state's.
-fn binding_function<'t>(reference: Node<'t>, name: &str, sp: &LangSpec, src: &[u8]) -> Option<Node<'t>> {
-    let mut scope = reference.parent();
-    while let Some(node) = scope {
-        if sp.func_types.contains(&node.kind()) && callees::binds(node, name, sp, src) {
-            return Some(node);
-        }
-        scope = node.parent();
-    }
-    None
 }
 
 /// What a helper's body does with one parameter, by the same rows a state's own

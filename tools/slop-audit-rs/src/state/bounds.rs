@@ -155,7 +155,7 @@ fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &Clo
     // the attribute is a provable write-once, memoization cache, carried value or write-only
     // accumulator, and it decides for itself which of its rules this language can carry.
     if f.verdict != NEUTRAL && filters::is_false_positive(
-        key, refs, f.verdict, sp, src, reach::tested_in_a_helper(refs, sp, src, calls)) {
+        key, refs, f.verdict, sp, src, crate::state::callees::tested_in_a_helper(refs, sp, src, calls)) {
         f = settled(NEUTRAL, false, partition::EMPTY);
     }
 

@@ -10,7 +10,7 @@
 //!
 //! Either way which branch runs depends on what the state holds, so the state drives a
 //! decision. A third step, the state handed to a helper which tests it there, is
-//! `tested_in_a_helper` in the reach walk.
+//! `tested_in_a_helper` in the callee walk.
 
 use crate::lang_spec::{lookup, LangSpec};
 use crate::nodes::{
