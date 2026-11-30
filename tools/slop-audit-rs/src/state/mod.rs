@@ -9,6 +9,7 @@
 //! worse than one declaring a gap, because the gap line is honest.
 
 pub mod bounds;
+pub mod callees;
 pub mod cells;
 pub mod census;
 pub mod constants;
@@ -23,3 +24,4 @@ pub mod verdict;
 pub mod ref_reads;
 pub mod references;
 pub mod sites;
+pub mod tested;

@@ -324,6 +324,11 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
     })
     subprocess.run(["dotnet", "add", "reference", str(lib / "lib.csproj")],
                    cwd=tests, check=True, capture_output=True)
+    # Named here rather than left to the xunit template: a template that dropped
+    # coverlet.collector made the coverage test fail with the harness's missing-collector
+    # sentence, which sent the reader to the test project rather than to the fixture.
+    subprocess.run(["dotnet", "add", "package", "coverlet.collector"],
+                   cwd=tests, check=True, capture_output=True)
     # The solution file through `dotnet` rather than written out. A hand-rolled one parsed
     # and then produced no coverage, and the harness reported that as a missing collector,
     # which sent the reader to the test project rather than to the solution.
@@ -331,6 +336,9 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
                    capture_output=True)
     subprocess.run(["dotnet", "sln", "add", str(lib / "lib.csproj"), str(tests / "tests.csproj")],
                    cwd=root, check=True, capture_output=True)
+    # Restore under the fixture's full environment. The tracer then runs `dotnet test` in
+    # the allowlisted child environment, which is not how a cold NuGet cache is filled.
+    subprocess.run(["dotnet", "restore"], cwd=root, check=True, capture_output=True)
     return root
 
 
@@ -361,7 +369,7 @@ def test_csharp_determinism_counts_every_run(csharp_project):
     from l1_analyzer import csharp_trace
 
     result = csharp_trace.test_determinism(csharp_project, 3, 900.0, runtime_override=None)
-    assert result["value"] == "3/3"
+    assert result["value"] == "3/3", result["details"]
     assert result["band"] == "Healthy"
     assert "not seed-controlled" in result["details"]
 

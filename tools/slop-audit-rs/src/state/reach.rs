@@ -18,10 +18,11 @@
 
 use crate::lang_spec::{lookup, LangSpec};
 use crate::nodes::{
-    bare_condition, children, descendants, field, first_arg, first_named, is_opaque_unary,
-    is_write_target, local_descendants, mutable_alias_value, same, sub_collection, sub_key,
-    text, unwrap_unary, written_in_place,
+    bare_condition, children, descendants, field, first_arg, first_named, is_lvalue,
+    is_opaque_unary, is_write_target, local_descendants, mutable_alias_value, same,
+    sub_collection, sub_key, text, unwrap_unary, written_in_place,
 };
+use crate::state::callees::{self, CallContext};
 use crate::state::cells::{
     is_closed_set, is_unbounded_value, keyed_read, membership_operands, cell_key, ClosedSets,
 };
@@ -254,8 +255,53 @@ fn iterated_reach(value: Node, parent: Node, sp: &LangSpec, cells: Option<i64>) 
 /// except when that object is the receiver of the class under analysis, whose methods are
 /// in scope by the spec's own scoping rule. A callee that is not a name at all is computed,
 /// so nobody can enumerate it by reading.
+fn callee_node<'t>(call: Node<'t>, sp: &LangSpec) -> Option<Node<'t>> {
+    if let Some(constructed) = lookup(sp.construct_types, call.kind()) {
+        let mut node = field(Some(call), constructed);
+        while let Some(n) = node {
+            if !n.kind().contains("generic") {
+                break;
+            }
+            let named: Vec<Node> = children(n).into_iter().filter(|c| c.is_named()).collect();
+            node = named.first().copied();
+        }
+        return node;
+    }
+    if sp.flat_call { None } else { field(Some(call), sp.call_fn) }
+}
+
+fn constructor_silence(constructed: Option<Node>, sp: &LangSpec, src: &[u8]) -> Reach {
+    let Some(constructed) = constructed else {
+        return partition::undecided(DYNAMIC_DISPATCH);
+    };
+    let qualified = sp.member_types.contains(&constructed.kind())
+        || constructed.kind().contains("qualified")
+        || constructed.kind().contains("scoped");
+    if qualified {
+        let obj = if sp.member_types.contains(&constructed.kind()) {
+            field(Some(constructed), sp.mem_object)
+        } else {
+            None
+        };
+        let ours = obj.map(|o| sp.this_idents.contains(&text(Some(o), src).as_str()))
+            .unwrap_or(false);
+        return partition::undecided(if ours {
+            partition::UNMODELED_CALLEE
+        } else {
+            partition::EXTERNAL_BOUNDARY
+        });
+    }
+    if constructed.kind().ends_with("identifier") {
+        return partition::undecided(partition::UNMODELED_CALLEE);
+    }
+    partition::undecided(DYNAMIC_DISPATCH)
+}
+
 fn silence_kind(call: Option<Node>, sp: &LangSpec, src: &[u8]) -> Reach {
     let Some(call) = call else { return partition::undecided(DYNAMIC_DISPATCH) };
+    if lookup(sp.construct_types, call.kind()).is_some() {
+        return constructor_silence(callee_node(call, sp), sp, src);
+    }
     if sp.flat_call {
         let receiver = field(Some(call), sp.call_recv);
         return partition::undecided(if receiver.is_some() {
@@ -286,8 +332,9 @@ fn silence_kind(call: Option<Node>, sp: &LangSpec, src: &[u8]) -> Reach {
 /// What an argument position does with the value, shared by the two dispatches that reach
 /// one. The rows are ordered: a writing builtin before a bounded one before an effect one,
 /// and the silence kind last.
-fn argument_reach(arglist: Node, sp: &LangSpec, closed_sets: &ClosedSets,
-                  cells: Option<i64>, depth: i32, src: &[u8]) -> Reach {
+fn argument_reach(value: Node, arglist: Node, sp: &LangSpec, closed_sets: &ClosedSets,
+                  cells: Option<i64>, depth: i32, src: &[u8],
+                  calls: Option<&CallContext>) -> Reach {
     let call = arglist.parent();
     let name = callee_name(call, sp, src);
     if sp.writing_builtins.contains(&name.as_str()) {
@@ -295,12 +342,66 @@ fn argument_reach(arglist: Node, sp: &LangSpec, closed_sets: &ClosedSets,
         return partition::write();
     }
     if BOUNDED_BUILTINS.contains(&name.as_str()) || sp.extra_bounded.contains(&name.as_str()) {
-        return flow(call, sp, closed_sets, cells, depth, src);
+        return flow(call, sp, closed_sets, cells, depth, src, calls);
     }
     if EFFECT_CALLS.contains(&name.as_str()) {
         return partition::output();
     }
+    if let Some(followed) = into_the_helper(value, call, sp, closed_sets, cells, depth, src, calls) {
+        return followed;
+    }
     silence_kind(call, sp, src)
+}
+
+/// The reach of a value handed to one of this file's own functions, read inside that
+/// function's body, or None to keep the silence.
+///
+/// ONE LEVEL. The helper's own calls are read with following switched off, so a value it
+/// hands on to a second plain name stops there with the silence it always had. Only a
+/// value passed as itself is followed: a literal or a spread passed as the argument would
+/// be held by the helper under a name of its own.
+fn into_the_helper(value: Node, call: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets,
+                   cells: Option<i64>, depth: i32, src: &[u8],
+                   calls: Option<&CallContext>) -> Option<Reach> {
+    let (fn_node, uses, index) = callees::helper_parameter(value, call, sp, src, calls)?;
+    let Some(calls) = calls else { return None };
+    let key = (fn_node.start_byte(), index, cells);
+    if !calls.reaches.borrow().contains_key(&key) {
+        let followed = parameter_reach(&uses, sp, cells, src, calls);
+        calls.reaches.borrow_mut().insert(key, followed);
+    }
+    let followed = calls.reaches.borrow().get(&key).cloned().expect("just inserted");
+    if followed.comes_back && (followed.reach.kind == partition::OUTPUT
+                               || followed.reach.kind == partition::WRITE) {
+        return Some(flow(call, sp, closed_sets, cells, depth, src, Some(calls)));
+    }
+    Some(followed.reach)
+}
+
+/// What a helper's body does with one parameter, by the same rows a state's own
+/// references get, combined the way follow_local combines a local's uses.
+fn parameter_reach(uses: &[Node], sp: &LangSpec, cells: Option<i64>, src: &[u8],
+                   calls: &CallContext) -> callees::Followed {
+    let prev = calls.follow.replace(false);
+    let reaches: Vec<Reach> = uses.iter()
+        .map(|u| categorize(*u, sp, &ClosedSets::new(), cells, REACH_DEPTH, src, Some(calls)))
+        .collect();
+    calls.follow.set(prev);
+    let kinds: Vec<&str> = reaches.iter().map(|r| r.kind).collect();
+    let comes_back = kinds.contains(&partition::OUTPUT);
+    if let Some(undecided) = reaches.iter().find(|r| r.kind == UNDECIDED) {
+        return callees::Followed { reach: undecided.clone(), comes_back: false };
+    }
+    if kinds.contains(&UNBOUNDED) {
+        return callees::Followed { reach: partition::unbounded(), comes_back: false };
+    }
+    if let Some(widest) = reaches.iter().filter(|r| r.kind == FINITE).max_by_key(|r| r.classes) {
+        return callees::Followed { reach: widest.clone(), comes_back: false };
+    }
+    if kinds.contains(&partition::WRITE) {
+        return callees::Followed { reach: partition::write(), comes_back };
+    }
+    callees::Followed { reach: partition::output(), comes_back }
 }
 
 /// How a value reaches on when a MEMBER ACCESS is taken off it, or nothing when this shape
@@ -320,7 +421,8 @@ fn argument_reach(arglist: Node, sp: &LangSpec, closed_sets: &ClosedSets,
 /// beside its own note that 290 of 392 state-keeping places were unread, and this shape was
 /// most of them.
 fn member_reach(value: Node, parent: Node, sp: &LangSpec, closed_sets: &ClosedSets,
-                cells: Option<i64>, depth: i32, src: &[u8]) -> Option<Reach> {
+                cells: Option<i64>, depth: i32, src: &[u8],
+                calls: Option<&CallContext>) -> Option<Reach> {
     if sp.flat_call || !sp.member_types.contains(&parent.kind()) {
         return None;
     }
@@ -341,7 +443,7 @@ fn member_reach(value: Node, parent: Node, sp: &LangSpec, closed_sets: &ClosedSe
         // the dictionary AND returns the removed value through `v`, so a rule that stops
         // at the write never sees the branch on it.
         if let Some(out_local) = out_argument_local(gp, sp) {
-            return Some(follow_local(value, out_local, sp, closed_sets, cells, depth, src));
+            return Some(follow_local(value, out_local, sp, closed_sets, cells, depth, src, calls));
         }
         return Some(partition::write());
     }
@@ -350,10 +452,56 @@ fn member_reach(value: Node, parent: Node, sp: &LangSpec, closed_sets: &ClosedSe
     }
     if called {
         // The result flows on: a clone, a length, an accessor.
-        return Some(flow(gp, sp, closed_sets, cells, depth, src));
+        return Some(flow(gp, sp, closed_sets, cells, depth, src, calls));
+    }
+    // A PROPERTY STORED ONTO THE VALUE: `S.attr = v`. It is `S[k] = v` with a fixed key.
+    // Followed on as a value it reached the left side of an assignment, where no row
+    // reads anything, and the state went silent. A conditional store, `S.attr ??= v`,
+    // reads whether the property is there before it writes.
+    if is_lvalue(Some(parent), sp) {
+        if reads_its_own_target(value, sp, src) {
+            return Some(categorize_read(value, sp, cells, src));
+        }
+        return Some(partition::write());
     }
     // A plain field access: `self.x.y`.
-    Some(flow(Some(parent), sp, closed_sets, cells, depth, src))
+    Some(flow(Some(parent), sp, closed_sets, cells, depth, src, calls))
+}
+
+fn enclosing_function<'t>(node: Node<'t>, sp: &LangSpec) -> Option<Node<'t>> {
+    let mut scope = node.parent();
+    while let Some(n) = scope {
+        if sp.func_types.contains(&n.kind()) {
+            return Some(n);
+        }
+        scope = n.parent();
+    }
+    None
+}
+
+/// Where a value goes once a literal holds it: `[S]`, `{ a: S }`, `{ ...S }`.
+fn held(literal: Node, sp: &LangSpec, closed_sets: &ClosedSets, cells: Option<i64>,
+        depth: i32, src: &[u8], calls: Option<&CallContext>) -> Reach {
+    let mut outer = literal;
+    while let Some(parent) = outer.parent() {
+        if !sp.value_wrapper_types.contains(&parent.kind()) {
+            break;
+        }
+        outer = parent;
+    }
+    let Some(parent) = outer.parent() else { return partition::output() };
+    if sp.subscript_types.contains(&parent.kind())
+        && same(sub_collection(parent, sp), Some(outer)) {
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
+    }
+    let walked = lookup(sp.iterate_types, parent.kind());
+    let named_in_a_function = local_binding_name(outer, sp).is_some()
+        && enclosing_function(outer, sp).is_some();
+    if named_in_a_function
+        || walked.is_some_and(|w| same(field(Some(parent), w), Some(outer))) {
+        return partition::undecided(partition::MUTABLE_ALIAS);
+    }
+    flow(Some(outer), sp, closed_sets, cells, depth, src, calls)
 }
 
 /// What the state reaches THROUGH a local it was copied into.
@@ -371,7 +519,8 @@ fn member_reach(value: Node, parent: Node, sp: &LangSpec, closed_sets: &ClosedSe
 /// `depth` bounds the walk. `a = b; b = a` inside one function would otherwise recurse
 /// forever, and a chain longer than a few hops is not a chain a reader is following either.
 fn follow_local(reference: Node, name: Node, sp: &LangSpec, closed_sets: &ClosedSets,
-                cells: Option<i64>, depth: i32, src: &[u8]) -> Reach {
+                cells: Option<i64>, depth: i32, src: &[u8],
+                calls: Option<&CallContext>) -> Reach {
     if depth <= 0 {
         return silence_kind(Some(reference), sp, src);
     }
@@ -395,7 +544,7 @@ fn follow_local(reference: Node, name: Node, sp: &LangSpec, closed_sets: &Closed
         return partition::output();
     }
     let reaches: Vec<Reach> = uses.into_iter()
-        .map(|u| categorize(u, sp, closed_sets, cells, depth - 1, src))
+        .map(|u| categorize(u, sp, closed_sets, cells, depth - 1, src, calls))
         .collect();
     if let Some(undecided) = reaches.iter().find(|r| r.kind == UNDECIDED) {
         return undecided.clone();
@@ -415,7 +564,8 @@ fn follow_local(reference: Node, name: Node, sp: &LangSpec, closed_sets: &Closed
 
 /// How this single reference to a state value is consumed.
 pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
-                  cells: Option<i64>, depth: i32, src: &[u8]) -> Reach {
+                  cells: Option<i64>, depth: i32, src: &[u8],
+                  calls: Option<&CallContext>) -> Reach {
     let Some(parent) = reference.parent() else { return partition::output() };
 
     if is_write_target(reference, Some(parent), sp) {
@@ -448,7 +598,7 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
             if is_write_target(parent, parent.parent(), sp) {
                 return partition::write();
             }
-            return flow(Some(parent), sp, closed_sets, cells, depth, src);
+            return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
         }
     }
 
@@ -456,7 +606,7 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
     // rule, and the rule they needed is this one. Sits ABOVE the terminal and BELOW the
     // write row, so a local that is itself written keeps the write verdict.
     if let Some(local) = local_binding_name(reference, sp) {
-        return follow_local(reference, local, sp, closed_sets, cells, depth, src);
+        return follow_local(reference, local, sp, closed_sets, cells, depth, src, calls);
     }
 
     // THE STATE IS A SWITCH SUBJECT. Its value selects one arm, and the arms are countable
@@ -492,7 +642,7 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
     // neither fail-closes nor assumes: it follows the call RESULT like any other.
     if !sp.flat_call && sp.call_types.contains(&parent.kind())
         && same(field(Some(parent), sp.call_fn), Some(reference)) {
-        return flow(Some(parent), sp, closed_sets, cells, depth, src);
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
     }
 
     // `S[x]` read: indexed by x. An unbounded key gives an unbounded partition.
@@ -503,7 +653,7 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
 
     // `S.attr`. Nested-call languages only; flat-call languages handle receiver-and-method
     // in the row below, where the member access and the call are one node.
-    if let Some(through) = member_reach(reference, parent, sp, closed_sets, cells, depth, src) {
+    if let Some(through) = member_reach(reference, parent, sp, closed_sets, cells, depth, src, calls) {
         return through;
     }
 
@@ -523,12 +673,12 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
         if sp.keyed_read.contains(&name.as_str()) {
             return keyed_read(first_arg(Some(parent), sp), sp, cells, src);
         }
-        return flow(Some(parent), sp, closed_sets, cells, depth, src);
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
     }
 
     // `f(..., S, ...)`: an argument to a call.
     if sp.arglist_types.contains(&parent.kind()) {
-        return argument_reach(parent, sp, closed_sets, cells, depth, src);
+        return argument_reach(reference, parent, sp, closed_sets, cells, depth, src, calls);
     }
 
     // Not a write, a call target, a subscript, a member access or an argument: the parent
@@ -536,7 +686,7 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
     // moves to where that value goes. This is a ROW of the table, not a fallthrough, and
     // the flow below is where the table ends. It matters which of the two is last, because
     // only the last one can be the total handler and only one of them can be it.
-    flow(Some(reference), sp, closed_sets, cells, depth, src)
+    flow(Some(reference), sp, closed_sets, cells, depth, src, calls)
 }
 
 /// Categorise how a value DERIVED from the state reaches a decision.
@@ -544,12 +694,19 @@ pub fn categorize(reference: Node, sp: &LangSpec, closed_sets: &ClosedSets,
 /// An absent node reaches no decision, and that is the same answer as a node with nothing
 /// above it: the value goes out of the function.
 pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: Option<i64>,
-            depth: i32, src: &[u8]) -> Reach {
+            depth: i32, src: &[u8], calls: Option<&CallContext>) -> Reach {
     let Some(node) = node else { return partition::output() };
     let Some(parent) = node.parent() else { return partition::output() };
 
     if sp.return_types.contains(&parent.kind()) {
         return partition::output();
+    }
+    // A FUNCTION WHOSE BODY IS THIS EXPRESSION returns it: `() => x` is
+    // `() => { return x; }`, and the second spelling was the only one read.
+    if let Some(body) = lookup(sp.expression_body_types, parent.kind()) {
+        if same(field(Some(parent), body), Some(node)) {
+            return partition::output();
+        }
     }
     // The value COMES TO REST. Either the language discards it, or hands it back with no
     // keyword, which is what the tail expression of a Ruby body and of a Rust block is.
@@ -591,7 +748,7 @@ pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: 
     if !sp.flat_call && !sp.call_types.contains(&node.kind())
         && sp.call_types.contains(&parent.kind())
         && same(field(Some(parent), sp.call_fn), Some(node)) {
-        return flow(Some(parent), sp, closed_sets, cells, depth, src);
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
     }
     // A MEMBER ACCESS TAKEN OFF THIS VALUE, the other half of every method chain. The row
     // above walks from a field access to the call it supplies; this walks from a call
@@ -601,7 +758,7 @@ pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: 
     // It sits above the rows that store, alias and pass through, because those ask what
     // HAPPENS TO a value and this asks what is TAKEN OFF it, and a chain is the second
     // question before it is ever the first.
-    if let Some(through) = member_reach(node, parent, sp, closed_sets, cells, depth, src) {
+    if let Some(through) = member_reach(node, parent, sp, closed_sets, cells, depth, src, calls) {
         return through;
     }
     // A LOOP WALKING THIS VALUE, asked here as well as in the categoriser. A chain that
@@ -661,7 +818,7 @@ pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: 
     // state bound straight to a local; this catches it bound after passing through
     // something, which is the commoner half.
     if let Some(local) = local_binding_name(node, sp) {
-        return follow_local(node, local, sp, closed_sets, cells, depth, src);
+        return follow_local(node, local, sp, closed_sets, cells, depth, src, calls);
     }
     // BOUND TO NOTHING: `let _ = self.deadline.take()`. An ABSENT pattern is the discard; a
     // pattern that is present and is not a plain name is destructuring, which takes the
@@ -675,15 +832,36 @@ pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: 
     if sp.unread_operand_types.contains(&parent.kind()) {
         return partition::output();
     }
+    // A VALUE CHOSEN, NOT TESTED: `c ? S : T` evaluates to S itself, so S flows on as
+    // the ternary's value. The condition keeps its split in the branch row below.
+    for &(kind, fields) in sp.choice_types {
+        if parent.kind() == kind
+            && fields.iter().any(|f| same(field(Some(parent), f), Some(node))) {
+            return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
+        }
+    }
+    // A VALUE HELD BY A LITERAL: `[S]`, `{ a: S }`, `{ ...S }`.
+    if let Some(entry) = lookup(sp.holding_entry_types, parent.kind()) {
+        if same(field(Some(parent), entry), Some(node)) {
+            if let Some(gp) = parent.parent() {
+                if sp.holding_types.contains(&gp.kind()) {
+                    return held(gp, sp, closed_sets, cells, depth, src, calls);
+                }
+            }
+        }
+    }
+    if sp.holding_types.contains(&parent.kind()) {
+        return held(parent, sp, closed_sets, cells, depth, src, calls);
+    }
     // A transparent wrapper, EXCEPT where the operator consumes rather than wraps.
     if sp.passthrough_types.contains(&parent.kind()) && !is_opaque_unary(Some(parent), sp, src) {
-        return flow(Some(parent), sp, closed_sets, cells, depth, src);
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
     }
     // The host WRITES this value where it stands: `n++`, `c.n++`, `@xs << x`. The host is
     // transparent for the flow, because it also produces a value and that value may still
     // reach a decision: `if (n++ > 3)` is a comparison whichever way the counter moves.
     if same(written_in_place(Some(parent), sp), Some(node)) {
-        return flow(Some(parent), sp, closed_sets, cells, depth, src);
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
     }
     if sp.comparison_types.contains(&parent.kind()) {
         if let Some((left, right)) = membership_operands(Some(parent), sp) {
@@ -721,7 +899,7 @@ pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: 
             return partition::finite(2, true, format!("cmp:{}", text(Some(parent), src)));
         }
         // Arithmetic or logical: the derived value flows on.
-        return flow(Some(parent), sp, closed_sets, cells, depth, src);
+        return flow(Some(parent), sp, closed_sets, cells, depth, src, calls);
     }
     // Truthiness is the SAME two-class split wherever it is written, so every site shares
     // one key: `if S:` in fifty methods is two classes, not fifty-one.
@@ -740,7 +918,7 @@ pub fn flow(node: Option<Node>, sp: &LangSpec, closed_sets: &ClosedSets, cells: 
         return partition::finite(2, true, "truthy");
     }
     if sp.arglist_types.contains(&parent.kind()) {
-        return argument_reach(parent, sp, closed_sets, cells, depth, src);
+        return argument_reach(node, parent, sp, closed_sets, cells, depth, src, calls);
     }
     if sp.subscript_types.contains(&parent.kind())
         && same(sub_collection(parent, sp), Some(node)) {
@@ -801,7 +979,7 @@ mod tests {
             .filter(|n| n.kind() == "identifier" && text(Some(*n), &src) == name)
             .collect();
         let last = *refs.last().expect("a reference to the state");
-        categorize(last, sp, &closed, None, REACH_DEPTH, &src)
+        categorize(last, sp, &closed, None, REACH_DEPTH, &src, None)
     }
 
     #[test]
@@ -849,8 +1027,34 @@ mod tests {
         let closed = crate::state::cells::collect_closed_sets(tree.root_node(), &src);
         let refs: Vec<Node> = descendants(tree.root_node()).into_iter()
             .filter(|n| n.kind() == "identifier" && text(Some(*n), &src) == "S").collect();
-        let reads = categorize(*refs.last().unwrap(), sp, &closed, None, REACH_DEPTH, &src);
+        let reads = categorize(*refs.last().unwrap(), sp, &closed, None, REACH_DEPTH, &src, None);
         assert_eq!(holds.key, reads.key, "one cell, one cut");
+    }
+
+    #[test]
+    fn a_property_stored_onto_the_state_is_a_write() {
+        // `S.attr = v` is a write of S. Without this row the member access sat on the
+        // left of an assignment and fell to the total row.
+        let reach = reach_of(
+            "class A { JsonSchema S; void F() { S.Type = 1; } }\n",
+            "csharp", "S");
+        assert_eq!(reach.kind, partition::WRITE);
+    }
+
+    #[test]
+    fn a_literal_that_holds_the_state_and_is_returned_is_output() {
+        let reach = reach_of(
+            "export let S = [1];\nexport function f() { return { a: S }; }\n",
+            "typescript", "S");
+        assert_eq!(reach.kind, partition::OUTPUT);
+    }
+
+    #[test]
+    fn a_chosen_value_that_is_returned_is_output() {
+        let reach = reach_of(
+            "export let S = 'a';\nexport function f(c) { return c ? S : 'b'; }\n",
+            "typescript", "S");
+        assert_eq!(reach.kind, partition::OUTPUT);
     }
 
     #[test]
@@ -927,5 +1131,55 @@ mod tests {
         let reach = reach_of("S = {}\n\ndef f():\n    return workbook.save(S)\n", "python", "S");
         assert_eq!(reach.kind, UNDECIDED);
         assert_eq!(reach.silence, partition::EXTERNAL_BOUNDARY);
+    }
+
+    fn reach_of_with_calls(source: &str, lang: &str, name: &str) -> Reach {
+        let (tree, src) = parse(source, lang);
+        let sp = spec_for(lang).expect("a language row");
+        let closed = crate::state::cells::collect_closed_sets(tree.root_node(), &src);
+        let calls = callees::context(tree.root_node(), sp, &src);
+        let refs: Vec<Node> = descendants(tree.root_node())
+            .into_iter()
+            .filter(|n| n.kind() == "identifier" && text(Some(*n), &src) == name)
+            .collect();
+        let last = *refs.last().expect("a reference to the state");
+        categorize(last, sp, &closed, None, REACH_DEPTH, &src, Some(&calls))
+    }
+
+    #[test]
+    fn a_member_then_open_key_is_unbounded() {
+        let reach = reach_of(
+            "export const S = {};\nexport function f(k) { return S.pets[k]; }\n",
+            "javascript", "S");
+        assert_eq!(reach.kind, UNBOUNDED);
+    }
+
+    #[test]
+    fn a_same_file_helper_that_indexes_the_parameter_is_unbounded() {
+        let source = "export let S = 1;\n\
+                      function getCapture(match, index) { return match[index]; }\n\
+                      export function f() { return getCapture(S, 3); }\n";
+        let reach = reach_of_with_calls(source, "javascript", "S");
+        assert_eq!(reach.kind, UNBOUNDED);
+    }
+
+    #[test]
+    fn a_same_file_helper_s_returned_value_flows_on() {
+        let source = "export let S = 1;\n\
+                      function inc(x) { return x + 1; }\n\
+                      export function f() { if (inc(S) > 3) { return 1; } return 0; }\n";
+        let reach = reach_of_with_calls(source, "javascript", "S");
+        assert_eq!(reach.kind, FINITE);
+    }
+
+    #[test]
+    fn a_second_hop_stays_silent() {
+        let source = "export let S = 1;\n\
+                      function a(x) { return b(x); }\n\
+                      function b(y) { return y; }\n\
+                      export function f() { return a(S); }\n";
+        let reach = reach_of_with_calls(source, "javascript", "S");
+        assert_eq!(reach.kind, UNDECIDED);
+        assert_eq!(reach.silence, partition::UNMODELED_CALLEE);
     }
 }

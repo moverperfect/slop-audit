@@ -61,7 +61,7 @@ pub fn state_refs<'t>(scope: Node<'t>, key: &str, sp: &LangSpec, src: &[u8]) -> 
             } else if sp.instance_ref_style == "member" {
                 sp.member_types.contains(&n.kind())
             } else {
-                n.kind() == "identifier"
+                sp.name_reference_types.contains(&n.kind())
             }
         })
         .filter(|n| text(Some(*n), src) == key)
@@ -95,7 +95,7 @@ fn binding_line(refs: &[Node], sp: &LangSpec) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &ClosedSets,
            immutable_ctors: &[String], instance: bool, hidden: &BTreeSet<String>,
-           src: &[u8]) -> Finding {
+           src: &[u8], calls: Option<&crate::state::callees::CallContext>) -> Finding {
     let line = binding_line(refs, sp);
     let settled = |verdict: &'static str, drives: bool, part: Partition| Finding {
         state: key.to_string(), verdict, drives_decision: drives, file: rel.to_string(),
@@ -130,7 +130,7 @@ fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &Clo
             // The recursion budget, stated where the recursion starts rather than as a
             // default on the reader itself, so the one caller that sets it and the many
             // recursive calls that spend it do not look identical at the call site.
-            .map(|r| reach::categorize(*r, sp, closed_sets, cells, reach::REACH_DEPTH, src))
+            .map(|r| reach::categorize(*r, sp, closed_sets, cells, reach::REACH_DEPTH, src, calls))
             .collect();
         let rolled = verdict::verdict(&reaches, refs);
         let mut f = Finding {
@@ -154,7 +154,8 @@ fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &Clo
     // unbounded data with an unbounded decision. It clears a finding to neutral only where
     // the attribute is a provable write-once, memoization cache, carried value or write-only
     // accumulator, and it decides for itself which of its rules this language can carry.
-    if f.verdict != NEUTRAL && filters::is_false_positive(key, refs, f.verdict, sp, src) {
+    if f.verdict != NEUTRAL && filters::is_false_positive(
+        key, refs, f.verdict, sp, src, crate::state::callees::tested_in_a_helper(refs, sp, src, calls)) {
         f = settled(NEUTRAL, false, partition::EMPTY);
     }
 
@@ -195,19 +196,25 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
     // another and a module static alike, and because a language that parses everything gets
     // the empty set here without a walk.
     let hidden = hidden_names(root, sp, src);
+    let calls = if !sp.module_resolution.is_empty() {
+        Some(crate::state::callees::context(root, sp, src))
+    } else {
+        None
+    };
+    let calls = calls.as_ref();
 
     let module = enumerate::module_cands(root, sp, src)?;
     visited.extend(enumerate::visited(&module));
     for name in enumerate::keys_of(&module) {
         let named: Vec<Node> = descendants(root).into_iter()
-            .filter(|n| n.kind() == "identifier" && text(Some(*n), src) == name)
+            .filter(|n| sp.name_reference_types.contains(&n.kind()) && text(Some(*n), src) == name)
             .collect();
         let refs = bound_to(&named, &name, sp, src);
         if refs.is_empty() {
             continue;
         }
         findings.push(finding(&name, &refs, rel, sp, &closed_sets, immutable_ctors, false,
-                              &hidden, src));
+                              &hidden, src, calls));
         judged.extend(enumerate::sites_of(&module, &name));
     }
 
@@ -215,7 +222,7 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
     if sp.scope_by_receiver {
         for slot in enumerate::go_slots(root, src) {
             findings.push(finding(&slot.state, &slot.refs, rel, sp, &closed_sets,
-                                  immutable_ctors, slot.writers_enumerable, &hidden, src));
+                                  immutable_ctors, slot.writers_enumerable, &hidden, src, calls));
             visited.insert(slot.site.clone());
             judged.insert(slot.site);
         }
@@ -230,7 +237,7 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
                 continue;
             }
             findings.push(finding(&key, &refs, rel, sp, &closed_sets, immutable_ctors, true,
-                                  &hidden, src));
+                                  &hidden, src, calls));
             judged.extend(enumerate::sites_of(&cands, &key));
         }
     }
@@ -249,7 +256,7 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
     visited.extend(read.visited);
     for slot in read.slots {
         findings.push(finding(&slot.state, &slot.refs, rel, sp, &closed_sets, immutable_ctors,
-                              slot.writers_enumerable, &hidden, src));
+                              slot.writers_enumerable, &hidden, src, calls));
         judged.insert(slot.site);
     }
 
@@ -391,4 +398,46 @@ pub fn classify(repo: &Path, lang: &str) -> StateReading {
 pub fn value_of(reading: &StateReading) -> String {
     format!("{} neutral / {} promiscuous / {} unresolved",
             reading.counts[NEUTRAL], reading.counts[PROMISCUOUS], reading.counts[UNRESOLVED])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang_spec::spec_for;
+    use crate::parser_for;
+
+    fn finding_for(source: &str, lang: &str, rel: &str, state: &str) -> Finding {
+        let mut parser = parser_for(lang);
+        let src = source.as_bytes().to_vec();
+        let tree = parser.parse(&src, None).expect("a parse");
+        let sp = spec_for(lang).expect("a language row");
+        let read = analyze_file(tree.root_node(), rel, sp, &[], &src).expect("a reading");
+        read.findings.into_iter()
+            .find(|f| f.state == state || f.state.ends_with(state))
+            .unwrap_or_else(|| panic!("{state} should be enumerated as state"))
+    }
+
+    #[test]
+    fn a_helper_that_tests_an_open_key_keeps_the_state_promiscuous() {
+        // Reach through the helper is unbounded. The state's own references never sit in a
+        // test, so carried-value would clear it unless the helper-side test is passed in.
+        let source = "export const S = {};\n\
+                      export function put(k, v) { S[k] = v; }\n\
+                      function check(x, k) { if (x[k]) return 1; return 0; }\n\
+                      export function f(k) { return check(S, k); }\n";
+        let found = finding_for(source, "javascript", "m.js", "S");
+        assert_eq!(found.verdict, PROMISCUOUS,
+                   "if (x[k]) is a test of what S holds, even though S itself is only an argument");
+    }
+
+    #[test]
+    fn a_helper_that_returns_an_open_key_without_testing_it_still_clears() {
+        let source = "export const S = {};\n\
+                      export function put(k, v) { S[k] = v; }\n\
+                      function pick(table, key) { return table[key]; }\n\
+                      export function f(k) { return pick(S, k); }\n";
+        let found = finding_for(source, "javascript", "m.js", "S");
+        assert_eq!(found.verdict, NEUTRAL,
+                   "unbounded data that never reaches a branch still clears");
+    }
 }
