@@ -20,11 +20,6 @@ CLAUDE.md
 # Internal drafts (working files, not for the public spec repo)
 *-DRAFT.md
 
-# Vendored reference snapshot for the honest-framework reference test: a local,
-# Local Paper A v2 run scratch (results, logs, summary). An experimental arm, so it
-# lives under research/arms/ rather than inside the implementation it happens to drive.
-research/arms/paper-a-v2/
-
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
@@ -45,11 +40,10 @@ cardinality-distribution.json
 **/l1_analyzer/_build.py
 .coverage
 
-# Corpus run scratch: cloned-and-deleted repositories leave per-repo readings and logs.
-# The runners and the corpora are tracked; the readings are regenerable and large.
-research/arms/*/results/
-research/arms/*/results_*/
-research/arms/*/run.log
+# research/arms/ held the measurement arms and was ignored here in three patterns, which is
+# how a copy of one arm at tools/l1_analyzer/paper_a_v2/ escaped the rule and put 50 results
+# on a public remote. The arms moved to the study repository on 2026-11-30, where the data is
+# the point and nothing hides it, so no pattern here replaces these.
 
 # Per-machine agent configuration, including hooks that would run on a stranger clone.
 .codex/

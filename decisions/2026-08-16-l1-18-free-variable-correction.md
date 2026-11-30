@@ -16,7 +16,7 @@ The analyzer self-scores 0 of 591 functions, band Healthy. An independent AST sc
 
 The number is already published. *Finite Testability of Enterprise Software*, Zenodo DOI 10.5281/zenodo.20385346, reports the L1.18 measurement across 200 public codebases. Every value in it is a lower bound by an unmeasured amount.
 
-The v2 arm makes the exposure precise. Across 50 Python repositories (`research/arms/paper-a-v2/summary.json`): v1 median 54.8%, and v2 classifying 150,047 state items as 60.0% neutral, 3.4% promiscuous, 36.6% unresolved, with a resolvable fraction of 0.8. That 36.6% reads as an honest bound, but it is computed over a universe that excludes closure state entirely, so the true unmeasured share is higher than 36.6% by an amount the disclosure cannot report, and the 0.8 overstates coverage.
+The v2 arm makes the exposure precise. Across 50 Python repositories (`arms/paper-a-v2-2026-08-02/summary.json` in the study repository, which held this arm twice under two names until 2026-11-30): v1 median 54.8%, and v2 classifying 150,047 state items as 60.0% neutral, 3.4% promiscuous, 36.6% unresolved, with a resolvable fraction of 0.8. That 36.6% reads as an honest bound, but it is computed over a universe that excludes closure state entirely, so the true unmeasured share is higher than 36.6% by an amount the disclosure cannot report, and the 0.8 overstates coverage.
 
 The correction is not neutral to the hypotheses. Paper A predicts a median above 50% and is falsified below 30%. Its own pilot places Saleor at 29.3%, at the falsification line. Counting closure state raises every ratio, which moves the corpus away from falsification and toward the predicted result.
 

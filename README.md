@@ -243,9 +243,11 @@ Each dimension is a self-contained file in `dimensions/`. An assessor can refere
 
 | File | Contents |
 |---|---|
-| [research/peer-review-strategy.md](research/peer-review-strategy.md) | Publication program, venue selection, framework extension cadence |
-| [research/preregistrations/paper-c-instrument-validation-preregistration.md](research/preregistrations/paper-c-instrument-validation-preregistration.md) | Pre-registration for the independent instrument validation study |
 | [validation/protocol.md](validation/protocol.md) | Validation protocol details |
+| [research/amendments/](research/amendments/) | Every accepted change to a measure definition, dated |
+| [research/candidates/](research/candidates/) | Proposed measures and methods, unapproved until they leave that directory |
+
+The registered studies are not in this repository. The preregistrations, the measurement arms and their data moved to a study repository of their own on 2026-11-30, so that an assessor reproducing a score does not receive the author's answers along with the instrument. Paper A's protocol is public as OSF registration `dbsyg` at <https://osf.io/dbsyg/overview>.
 
 ## Tools
 
