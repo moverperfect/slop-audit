@@ -12,7 +12,8 @@
 
 use crate::lang_spec::LangSpec;
 use crate::nodes::{
-    descendants, field, first_named, is_write_target, same, text, unwrap_unary,
+    children, descendants, field, first_named, is_binding_site, is_write_target, same, text,
+    unwrap_unary,
 };
 use crate::state::partition::NEUTRAL;
 use tree_sitter::Node;
@@ -180,6 +181,22 @@ pub fn literal_initialiser(declaration: Node, sp: &LangSpec) -> bool {
     })
 }
 
+/// The declaration that binds this name, by the language's `declaration_types`, or nothing.
+///
+/// Three levels at most, which is as deep as any grammar here puts a declarator under its
+/// declaration: C# nests variable_declarator, variable_declaration, field_declaration.
+fn own_declaration<'t>(binding: Node<'t>, sp: &LangSpec) -> Option<Node<'t>> {
+    let mut node = binding.parent();
+    for _ in 0..3 {
+        let n = node?;
+        if sp.declaration_types.contains(&n.kind()) {
+            return Some(n);
+        }
+        node = n.parent();
+    }
+    None
+}
+
 /// Whether the language's own declaration settles this state at ONE literal value.
 ///
 /// `private static final int PEEKED = 11;` and `private const int Peeked = 11;` have a
@@ -194,27 +211,33 @@ pub fn literal_initialiser(declaration: Node, sp: &LangSpec) -> bool {
 /// LITERAL initialiser closes the domain, which is the premise Python's
 /// immutable-construction rule checks before it clears anything.
 ///
+/// FROM THE STATE'S OWN BINDING, and only the declaration that binds it. An earlier
+/// version climbed four ancestors from every reference and asked of whatever it reached
+/// whether any child carried the modifier, so a reference in a block that also held an
+/// unrelated `final int n = 1` settled a mutable state as a constant. Every family the
+/// rule serves did it: Java, C#, C, Rust and TypeScript.
+///
 /// A language declaring no modifiers answers false for every state.
 pub fn declared_constant(refs: &[Node], sp: &LangSpec, src: &[u8]) -> bool {
     if sp.immutable_modifiers.is_empty() {
         return false;
     }
     for reference in refs {
-        let mut climbing = Some(*reference);
-        for _ in 0..4 {
-            climbing = climbing.and_then(|n| n.parent());
-            let Some(node) = climbing else { break };
-            // One level deeper as well: Java gathers `private static final` into a
-            // modifiers node, so the keyword is a grandchild, while C# hangs `const` and
-            // `readonly` directly off the declaration.
-            let declared = crate::nodes::children(node).into_iter().any(|c| {
-                let names = |n: Node| sp.immutable_modifiers.contains(&n.kind())
-                    || sp.immutable_modifiers.contains(&text(Some(n), src).as_str());
-                names(c) || crate::nodes::children(c).into_iter().any(names)
-            });
-            if declared && literal_initialiser(node, sp) {
-                return true;
-            }
+        let Some(parent) = reference.parent() else { continue };
+        if !is_binding_site(*reference, parent, sp) {
+            continue;
+        }
+        let Some(declaration) = own_declaration(*reference, sp) else { continue };
+        // One level deeper as well: Java gathers `private static final` into a
+        // modifiers node, so the keyword is a grandchild, while C# hangs `const` and
+        // `readonly` directly off the declaration.
+        let declared = children(declaration).into_iter().any(|c| {
+            let names = |n: Node| sp.immutable_modifiers.contains(&n.kind())
+                || sp.immutable_modifiers.contains(&text(Some(n), src).as_str());
+            names(c) || children(c).into_iter().any(names)
+        });
+        if declared && literal_initialiser(declaration, sp) {
+            return true;
         }
     }
     false
@@ -346,5 +369,31 @@ mod tests {
         let sp = spec_for("python").expect("python");
         let (tree, src) = parse("LIMIT = 5\n", "python");
         assert!(!declared_constant(&named_refs(&tree, "LIMIT", &src), sp, &src));
+    }
+
+    #[test]
+    fn a_neighbour_s_constant_does_not_settle_the_state() {
+        // A mutable field compared against an unrelated `final int n = 1` in the same
+        // block. Climbing from every reference used to settle `count` as a constant.
+        let sp = spec_for("java").expect("java");
+        let source = "class A { private static int count = 0;\n\
+                      int f() { final int n = 1; if (count > n) { return 1; } count = count + 1; return 0; } }\n";
+        let (tree, src) = parse(source, "java");
+        assert!(!declared_constant(&named_refs(&tree, "count", &src), sp, &src));
+    }
+
+    #[test]
+    fn a_nested_final_class_does_not_settle_a_field_without_a_literal() {
+        let sp = spec_for("java").expect("java");
+        let source = r#"
+class Outer {
+  private static final class Holder {
+    private static final Class<?> MANAGEMENT_FACTORY_CLASS;
+    static { MANAGEMENT_FACTORY_CLASS = null; }
+  }
+}
+"#;
+        let (tree, src) = parse(source, "java");
+        assert!(!declared_constant(&named_refs(&tree, "MANAGEMENT_FACTORY_CLASS", &src), sp, &src));
     }
 }

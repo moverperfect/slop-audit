@@ -128,6 +128,60 @@ fn js_containers(sp: &LangSpec) -> &'static [&'static str] {
 /// nobody has frozen.
 const JS_FREEZE: &str = "Object.freeze";
 
+/// Wrappers TypeScript (and JS parentheses) put around a value without changing the
+/// object underneath. The value is the first named child of each.
+const JS_TRANSPARENT: &[&str] = &[
+    "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression",
+];
+
+/// Library types that leave out every method that writes. `ReadonlyArray<T>` is the long
+/// spelling of `readonly T[]`, which the grammar gives a node of its own.
+const TS_READONLY_GENERICS: &[&str] = &["ReadonlySet", "ReadonlyMap", "ReadonlyArray"];
+
+/// Containers whose writes are METHODS. `Readonly<T>` marks T's properties readonly and
+/// leaves its methods callable, so `Readonly<Set<string>>` still has `add`.
+const TS_METHOD_WRITTEN: &[&str] = &["Set", "Map", "WeakSet", "WeakMap"];
+
+/// Whether a declared type withholds every write: `readonly T[]`, `ReadonlySet`,
+/// `ReadonlyMap`, `ReadonlyArray`, or `Readonly<...>` around anything but a container
+/// whose writes are methods.
+fn names_a_readonly_type(mut node: Option<Node>, src: &[u8]) -> bool {
+    if node.map(|n| n.kind() == "type_annotation").unwrap_or(false) {
+        node = children(node.unwrap()).into_iter().find(|c| c.is_named());
+    }
+    let Some(node) = node else { return false };
+    if node.kind() == "readonly_type" {
+        return true;
+    }
+    if node.kind() != "generic_type" {
+        return false;
+    }
+    let name = text(field(Some(node), "name"), src);
+    if TS_READONLY_GENERICS.contains(&name.as_str()) {
+        return true;
+    }
+    if name != "Readonly" {
+        return false;
+    }
+    let arguments = field(Some(node), "type_arguments");
+    let inner = arguments.and_then(|a| children(a).into_iter().find(|c| c.is_named()));
+    let held = match inner {
+        Some(n) if n.kind() == "generic_type" => text(field(Some(n), "name"), src),
+        other => text(other, src),
+    };
+    !TS_METHOD_WRITTEN.contains(&held.as_str())
+}
+
+/// Whether an `as` cast leaves a value nothing can write through: `as const`, which makes
+/// a literal readonly all the way down its own literal, or a cast to a readonly type.
+fn cast_makes_it_readonly(cast: Node, src: &[u8]) -> bool {
+    if children(cast).iter().any(|c| c.kind() == "const") {
+        return true;
+    }
+    let named: Vec<Node> = children(cast).into_iter().filter(|c| c.is_named()).collect();
+    names_a_readonly_type(named.last().copied().filter(|_| named.len() > 1), src)
+}
+
 /// Whether a declarator binds a value that can be written even though the name cannot.
 ///
 /// `const` says the NAME cannot be rebound. It says nothing about the object, and an
@@ -148,8 +202,29 @@ const JS_FREEZE: &str = "Object.freeze";
 /// An over-approximation, deliberately, and in the safe direction. `new Date()` is rarely
 /// state anybody cares about and is counted anyway, because the direction that under-counts
 /// is the direction that reports clean.
+///
+/// TYPESCRIPT'S DECLARED TYPE IS READ, since 2026-11-12. `const X: ReadonlySet<string> =
+/// new Set([...])` is the idiomatic constant table, and the checker refuses every write
+/// through it the way a frozen object refuses one, so it is declined the way `Object.freeze`
+/// is. The value is read through `as`, `satisfies`, `!` and parentheses, where a cast used
+/// to hide it: `{} satisfies Record<string, number>` is the same writable object as `{}`
+/// and read as nothing. Two casts do change the value and are declined: `as const`, and a
+/// cast to a readonly type.
 fn js_binds_something_writable(declarator: Node, sp: &LangSpec, src: &[u8]) -> bool {
-    let Some(value) = field(Some(declarator), "value") else { return false };
+    if names_a_readonly_type(field(Some(declarator), "type"), src) {
+        return false;
+    }
+    let mut value = field(Some(declarator), "value");
+    while let Some(node) = value {
+        if !JS_TRANSPARENT.contains(&node.kind()) {
+            break;
+        }
+        if node.kind() == "as_expression" && cast_makes_it_readonly(node, src) {
+            return false;
+        }
+        value = children(node).into_iter().find(|c| c.is_named());
+    }
+    let Some(value) = value else { return false };
     if js_containers(sp).contains(&value.kind()) {
         return true;
     }
@@ -626,6 +701,38 @@ mod tests {
     #[test]
     fn a_frozen_object_is_not_writable_state() {
         assert!(admitted("const T = Object.freeze({a: 1});\n", "javascript").is_empty());
+    }
+
+    #[test]
+    fn a_writable_value_inside_a_cast_is_still_state() {
+        // A value wrapped in `as T` or `satisfies T` was declined without being looked at,
+        // so `{} satisfies Record<string, number>` read as nothing. The walk looks through
+        // the wrapper to the value.
+        assert_eq!(admitted("export const X = {} as Record<string, number>;\n", "typescript"),
+                   vec!["X"]);
+        assert_eq!(admitted("export const X = {} satisfies Record<string, number>;\n", "typescript"),
+                   vec!["X"]);
+        assert_eq!(admitted("export const X = ({});\n", "javascript"), vec!["X"]);
+        assert_eq!(admitted("export const X = (new Map())!;\n", "typescript"), vec!["X"]);
+    }
+
+    #[test]
+    fn a_constant_the_checker_will_not_let_anyone_write_is_not_state() {
+        assert!(admitted("export const X: ReadonlySet<string> = new Set(['a']);\n", "typescript")
+            .is_empty());
+        assert!(admitted("export const X = { a: 1 } as const;\n", "typescript").is_empty());
+        assert!(admitted("export const X = new Set(['a']) as ReadonlySet<string>;\n", "typescript")
+            .is_empty());
+        assert!(admitted("export const X: readonly string[] = ['a'];\n", "typescript").is_empty());
+    }
+
+    #[test]
+    fn readonly_around_a_set_still_lets_it_be_added_to() {
+        // `Readonly` marks properties readonly; Set's `add` is a method, so the checker
+        // lets it through. Only `ReadonlySet` withholds it.
+        assert_eq!(admitted("export const X: Readonly<Set<string>> = new Set(['a']);\n",
+                           "typescript"),
+                   vec!["X"]);
     }
 
     #[test]

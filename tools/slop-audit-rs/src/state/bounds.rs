@@ -61,7 +61,7 @@ pub fn state_refs<'t>(scope: Node<'t>, key: &str, sp: &LangSpec, src: &[u8]) -> 
             } else if sp.instance_ref_style == "member" {
                 sp.member_types.contains(&n.kind())
             } else {
-                n.kind() == "identifier"
+                sp.name_reference_types.contains(&n.kind())
             }
         })
         .filter(|n| text(Some(*n), src) == key)
@@ -95,7 +95,7 @@ fn binding_line(refs: &[Node], sp: &LangSpec) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &ClosedSets,
            immutable_ctors: &[String], instance: bool, hidden: &BTreeSet<String>,
-           src: &[u8]) -> Finding {
+           src: &[u8], calls: Option<&crate::state::callees::CallContext>) -> Finding {
     let line = binding_line(refs, sp);
     let settled = |verdict: &'static str, drives: bool, part: Partition| Finding {
         state: key.to_string(), verdict, drives_decision: drives, file: rel.to_string(),
@@ -130,7 +130,7 @@ fn finding(key: &str, refs: &[Node], rel: &str, sp: &LangSpec, closed_sets: &Clo
             // The recursion budget, stated where the recursion starts rather than as a
             // default on the reader itself, so the one caller that sets it and the many
             // recursive calls that spend it do not look identical at the call site.
-            .map(|r| reach::categorize(*r, sp, closed_sets, cells, reach::REACH_DEPTH, src))
+            .map(|r| reach::categorize(*r, sp, closed_sets, cells, reach::REACH_DEPTH, src, calls))
             .collect();
         let rolled = verdict::verdict(&reaches, refs);
         let mut f = Finding {
@@ -195,19 +195,25 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
     // another and a module static alike, and because a language that parses everything gets
     // the empty set here without a walk.
     let hidden = hidden_names(root, sp, src);
+    let calls = if !sp.module_resolution.is_empty() {
+        Some(crate::state::callees::context(root, sp, src))
+    } else {
+        None
+    };
+    let calls = calls.as_ref();
 
     let module = enumerate::module_cands(root, sp, src)?;
     visited.extend(enumerate::visited(&module));
     for name in enumerate::keys_of(&module) {
         let named: Vec<Node> = descendants(root).into_iter()
-            .filter(|n| n.kind() == "identifier" && text(Some(*n), src) == name)
+            .filter(|n| sp.name_reference_types.contains(&n.kind()) && text(Some(*n), src) == name)
             .collect();
         let refs = bound_to(&named, &name, sp, src);
         if refs.is_empty() {
             continue;
         }
         findings.push(finding(&name, &refs, rel, sp, &closed_sets, immutable_ctors, false,
-                              &hidden, src));
+                              &hidden, src, calls));
         judged.extend(enumerate::sites_of(&module, &name));
     }
 
@@ -215,7 +221,7 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
     if sp.scope_by_receiver {
         for slot in enumerate::go_slots(root, src) {
             findings.push(finding(&slot.state, &slot.refs, rel, sp, &closed_sets,
-                                  immutable_ctors, slot.writers_enumerable, &hidden, src));
+                                  immutable_ctors, slot.writers_enumerable, &hidden, src, calls));
             visited.insert(slot.site.clone());
             judged.insert(slot.site);
         }
@@ -230,7 +236,7 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
                 continue;
             }
             findings.push(finding(&key, &refs, rel, sp, &closed_sets, immutable_ctors, true,
-                                  &hidden, src));
+                                  &hidden, src, calls));
             judged.extend(enumerate::sites_of(&cands, &key));
         }
     }
@@ -249,7 +255,7 @@ pub fn analyze_file(root: Node, rel: &str, sp: &LangSpec, immutable_ctors: &[Str
     visited.extend(read.visited);
     for slot in read.slots {
         findings.push(finding(&slot.state, &slot.refs, rel, sp, &closed_sets, immutable_ctors,
-                              slot.writers_enumerable, &hidden, src));
+                              slot.writers_enumerable, &hidden, src, calls));
         judged.insert(slot.site);
     }
 

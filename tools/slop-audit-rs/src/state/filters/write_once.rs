@@ -181,3 +181,49 @@ pub fn is_write_once(cls: Node, attr: &str, refs: &[Node], sp: &LangSpec, src: &
     }
     !mutated_in_place(refs, sp, src) && !returned_whole(refs, sp) && !escapes(refs, sp, src)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang_spec::spec_for;
+    use crate::nodes::{descendants, field, text};
+    use crate::parser_for;
+
+    fn parse(source: &str, lang: &str) -> (tree_sitter::Tree, Vec<u8>) {
+        let mut parser = parser_for(lang);
+        let bytes = source.as_bytes().to_vec();
+        (parser.parse(&bytes, None).expect("a parse"), bytes)
+    }
+
+    fn named_refs<'t>(tree: &'t tree_sitter::Tree, name: &str, src: &[u8]) -> Vec<Node<'t>> {
+        descendants(tree.root_node())
+            .into_iter()
+            .filter(|n| n.kind() == "identifier" && text(Some(*n), src) == name)
+            .collect()
+    }
+
+    #[test]
+    fn a_java_plain_assignment_exposes_its_operator_field() {
+        let source = "class A { void f() { int n = 0; n = 1; } }\n";
+        let (tree, src) = parse(source, "java");
+        let assigns: Vec<Node> = descendants(tree.root_node())
+            .into_iter()
+            .filter(|n| n.kind() == "assignment_expression")
+            .collect();
+        assert_eq!(assigns.len(), 1, "one assignment");
+        let op = field(Some(assigns[0]), "operator");
+        assert!(op.is_some(), "tree-sitter-java files `=` under operator");
+        assert_eq!(text(op, &src), "=");
+    }
+
+    #[test]
+    fn a_java_plain_assignment_is_treated_as_in_place_when_the_operator_field_is_present() {
+        // tree-sitter-java files `=` under operator, matching the reference. Write-once
+        // then declines, so a field assigned with `=` is not cleared as write-once.
+        let source = "class A { static Class<?> S; static { S = null; } }\n";
+        let sp = spec_for("java").expect("java");
+        let (tree, src) = parse(source, "java");
+        let refs = named_refs(&tree, "S", &src);
+        assert!(mutated_in_place(&refs, sp, &src));
+    }
+}

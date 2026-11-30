@@ -49,6 +49,7 @@ fn main() {
     let mut defs = false;
     let mut corpus = false;
     let mut secrets = false;
+    let mut findings = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -94,6 +95,9 @@ fn main() {
             // A harness that diffed the values would copy each leak into a second place,
             // which is the one thing this indicator's own findings never do.
             "--secrets" => secrets = true,
+            // Hidden: one finding per row so a corpus miss can be diffed site by site
+            // against the Python reference, the same reason --enum exists.
+            "--findings" => findings = true,
             // Before the repository check: it answers a question about the binary rather
             // than about a tree.
             "--version" => {
@@ -193,6 +197,14 @@ fn main() {
         let read = indicators::dead_code_corpus::read_corpus(repo);
         for row in indicators::dead_code_corpus::dump(&read) {
             println!("{row}");
+        }
+        return;
+    }
+
+    if findings {
+        for f in state::bounds::classify(repo, &language).findings {
+            println!("{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                     f.file, f.line, f.state, f.verdict, f.drives_decision, f.silence, f.construct);
         }
         return;
     }

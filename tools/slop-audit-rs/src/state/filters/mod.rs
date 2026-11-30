@@ -78,8 +78,14 @@ pub fn enclosing<'t>(reference: Node<'t>, types: &[&str]) -> Option<Node<'t>> {
 
 /// Carried value: no reference appears in a test expression, so the attribute decides
 /// nothing. Unbounded data that never reaches a branch does not bound testability.
-pub fn drives_no_decision(refs: &[Node], sp: &LangSpec) -> bool {
-    !refs.iter().any(|r| reads::in_test(*r, sp))
+pub fn drives_no_decision(refs: &[Node], sp: &LangSpec, src: &[u8]) -> bool {
+    // A loop whose body tests the element, or a local bound from a read of the state
+    // and then tested, is a test of the state: `var pet = db.pets[k]; if (!pet)`.
+    !refs.iter().any(|r| {
+        reads::in_test(*r, sp)
+            || crate::state::tested::element_tested(*r, sp, src)
+            || crate::state::tested::derived_local_tested(*r, sp, src)
+    })
 }
 
 pub fn has_presence_gate(refs: &[Node], sp: &LangSpec, src: &[u8]) -> bool {
@@ -153,7 +159,7 @@ pub fn is_false_positive(key: &str, refs: &[Node], verdict: &str, sp: &LangSpec,
     if verdict != PROMISCUOUS {
         return false;
     }
-    drives_no_decision(refs, sp)
+    drives_no_decision(refs, sp, src)
 }
 
 // --- the parity dump -------------------------------------------------------------
@@ -195,7 +201,7 @@ pub fn verdicts_for(cls: Option<Node>, key: &str, refs: &[Node], sp: &LangSpec,
         yes_no(accumulator::is_write_only_accumulator(attr, refs, sp, src)),
         yes_no(open_key::selects_on_an_open_key(refs, sp, src)),
         yes_no(once),
-        yes_no(drives_no_decision(refs, sp)),
+        yes_no(drives_no_decision(refs, sp, src)),
         yes_no(is_false_positive(key, refs, crate::state::partition::PROMISCUOUS, sp, src)),
         yes_no(is_false_positive(key, refs, crate::state::partition::UNRESOLVED, sp, src)),
     )
