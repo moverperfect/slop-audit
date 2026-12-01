@@ -54,6 +54,11 @@ generated language tables were regenerated, where a commit changed the table the
 changed in this fork are modified from the original Slop Audit files. `git log 81a4200..` lists
 each change and the files it touched.
 
+**Matching the required checks locally.** Ubuntu pytest, cargo, in-tree parity, and gitleaks
+gate a pull request. The commands, working directories, and the Windows `PYTHONUTF8=1` note
+are in [CONTRIBUTING.md](CONTRIBUTING.md). The workflow files under `.github/workflows/`
+remain the source of truth.
+
 ---
 
 A **slop audit** is an open standard for measuring whether a codebase can be exhaustively verified, not just tested. Code coverage tells you how many lines a test executed. It cannot tell you whether verifying the code's behaviour is even possible. The Slop Audit measures that directly, through finite-testability indicators (mutable-state ratio, decision-space coverage, test determinism) and an eighteen-dimension compliance mapping. It is not a detector of AI-generated text and it is not a slang term.
