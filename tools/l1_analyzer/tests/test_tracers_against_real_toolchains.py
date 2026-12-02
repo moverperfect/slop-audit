@@ -281,7 +281,17 @@ def test_rust_refuses_a_directory_with_no_crate(tmp_path):
 # as many words; that refusal is held below rather than designed around.
 # --------------------------------------------------------------------------
 
-_EMPTY_NUGET_CONFIG = '<?xml version="1.0" encoding="utf-8"?>\n<configuration />\n'
+# nuget.org has to be named. An empty <configuration /> parses, then `dotnet add
+# package` reports "there are no versions available for coverlet.collector" because
+# a user config with no sources is not the machine default, it is no sources.
+_USABLE_NUGET_CONFIG = '''\
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+  </packageSources>
+</configuration>
+'''
 
 
 def _user_nuget_config() -> pathlib.Path:
@@ -306,7 +316,7 @@ def _nuget_config_must_parse(path: pathlib.Path) -> None:
             return
     except (ElementTree.ParseError, OSError):
         pass
-    path.write_text(_EMPTY_NUGET_CONFIG, encoding="utf-8")
+    path.write_text(_USABLE_NUGET_CONFIG, encoding="utf-8")
 
 
 def _dotnet(command: list[str], cwd: pathlib.Path, *,
@@ -380,7 +390,12 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
     # Named here rather than left to the xunit template: a template that dropped
     # coverlet.collector made the coverage test fail with the harness's missing-collector
     # sentence, which sent the reader to the test project rather than to the fixture.
-    _dotnet(["add", "package", "coverlet.collector"], cwd=tests)
+    # Skip the add when the template already named it: `dotnet add package` with no
+    # version asks nuget.org for latest, which is a second way to fail the fixture
+    # for a collector the project already has.
+    if "coverlet.collector" not in (tests / "tests.csproj").read_text(encoding="utf-8"):
+        _dotnet(["add", "package", "coverlet.collector",
+                 "--source", "https://api.nuget.org/v3/index.json"], cwd=tests)
     # The solution file through `dotnet` rather than written out. A hand-rolled one parsed
     # and then produced no coverage, and the harness reported that as a missing collector,
     # which sent the reader to the test project rather than to the solution.
@@ -403,7 +418,9 @@ def test_a_truncated_nuget_config_is_replaced_with_xml(tmp_path):
     cfg = tmp_path / "NuGet.Config"
     cfg.write_bytes(b"")
     _nuget_config_must_parse(cfg)
-    ElementTree.parse(cfg)
+    tree = ElementTree.parse(cfg)
+    sources = [el.get("value") for el in tree.findall(".//packageSources/add")]
+    assert "https://api.nuget.org/v3/index.json" in sources
 
 
 def test_a_valid_nuget_config_is_left_alone(tmp_path):
