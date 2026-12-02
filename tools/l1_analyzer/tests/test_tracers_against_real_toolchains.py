@@ -39,6 +39,7 @@ import pathlib
 import shutil
 import subprocess
 import textwrap
+from xml.etree import ElementTree
 
 import pytest
 from l1_analyzer import c_trace, go_trace, rust_trace
@@ -280,6 +281,69 @@ def test_rust_refuses_a_directory_with_no_crate(tmp_path):
 # as many words; that refusal is held below rather than designed around.
 # --------------------------------------------------------------------------
 
+# nuget.org has to be named. An empty <configuration /> parses, then `dotnet add
+# package` reports "there are no versions available for coverlet.collector" because
+# a user config with no sources is not the machine default, it is no sources.
+_USABLE_NUGET_CONFIG = '''\
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+  </packageSources>
+</configuration>
+'''
+
+
+def _user_nuget_config() -> pathlib.Path:
+    return pathlib.Path.home() / ".nuget" / "NuGet" / "NuGet.Config"
+
+
+def _nuget_config_must_parse(path: pathlib.Path) -> None:
+    """NuGet will not run against a file that exists and is not XML.
+
+    `dotnet new` returns while MSBuild children are still rewriting
+    ~/.nuget/NuGet/NuGet.Config. The next command then dies with 'Root element is
+    missing', which is a fact about the runner's home directory, not about this
+    fixture. Ubuntu CI on 2026-12-01 failed both C# tracer tests that way after a
+    docs-only merge; the same job had passed on the PR minutes earlier.
+
+    Replace a file that does not parse; leave one that does. Create one that is
+    missing so the first `dotnet` is not also the first write."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.is_file() and path.stat().st_size > 0:
+            ElementTree.parse(path)
+            return
+    except (ElementTree.ParseError, OSError):
+        pass
+    path.write_text(_USABLE_NUGET_CONFIG, encoding="utf-8")
+
+
+def _dotnet(command: list[str], cwd: pathlib.Path, *,
+            config: pathlib.Path | None = None,
+            run=subprocess.run) -> None:
+    """Run `dotnet` after making the user NuGet.Config parse as XML.
+
+    Three attempts: MSBuild can truncate the file again between the repair and
+    the command, which is the race the 2026-12-01 Ubuntu job lost."""
+    cfg = _user_nuget_config() if config is None else config
+    last: subprocess.CalledProcessError | None = None
+    for _ in range(3):
+        _nuget_config_must_parse(cfg)
+        try:
+            run(["dotnet", *command], cwd=cwd, check=True, capture_output=True)
+            return
+        except subprocess.CalledProcessError as error:
+            blob = b"".join(
+                part for part in (error.stdout, error.stderr)
+                if isinstance(part, (bytes, bytearray)))
+            if b"NuGet.Config is not valid XML" not in blob:
+                raise
+            last = error
+    assert last is not None
+    raise last
+
+
 @boundary
 def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
     """A library with three branches and a test that reaches one of them.
@@ -290,10 +354,10 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
     lib, tests = root / "lib", root / "tests"
     lib.mkdir()
     tests.mkdir()
-    subprocess.run(["dotnet", "new", "classlib", "-o", "."], cwd=lib, check=True,
-                   capture_output=True)
-    subprocess.run(["dotnet", "new", "xunit", "-o", "."], cwd=tests, check=True,
-                   capture_output=True)
+    # --no-restore: `dotnet new` otherwise restores while still rewriting NuGet.Config,
+    # and the `add package` that follows is the command that then reads the truncated file.
+    _dotnet(["new", "classlib", "-o", ".", "--no-restore"], cwd=lib)
+    _dotnet(["new", "xunit", "-o", ".", "--no-restore"], cwd=tests)
     (lib / "Class1.cs").unlink(missing_ok=True)
     (tests / "UnitTest1.cs").unlink(missing_ok=True)
     _write(root, {
@@ -322,29 +386,85 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
             }
         ''',
     })
-    subprocess.run(["dotnet", "add", "reference", str(lib / "lib.csproj")],
-                   cwd=tests, check=True, capture_output=True)
+    _dotnet(["add", "reference", str(lib / "lib.csproj")], cwd=tests)
     # Named here rather than left to the xunit template: a template that dropped
     # coverlet.collector made the coverage test fail with the harness's missing-collector
     # sentence, which sent the reader to the test project rather than to the fixture.
-    subprocess.run(["dotnet", "add", "package", "coverlet.collector"],
-                   cwd=tests, check=True, capture_output=True)
+    # Skip the add when the template already named it: `dotnet add package` with no
+    # version asks nuget.org for latest, which is a second way to fail the fixture
+    # for a collector the project already has.
+    if "coverlet.collector" not in (tests / "tests.csproj").read_text(encoding="utf-8"):
+        _dotnet(["add", "package", "coverlet.collector",
+                 "--source", "https://api.nuget.org/v3/index.json"], cwd=tests)
     # The solution file through `dotnet` rather than written out. A hand-rolled one parsed
     # and then produced no coverage, and the harness reported that as a missing collector,
     # which sent the reader to the test project rather than to the solution.
-    subprocess.run(["dotnet", "new", "sln", "-n", "fixture"], cwd=root, check=True,
-                   capture_output=True)
-    subprocess.run(["dotnet", "sln", "add", str(lib / "lib.csproj"), str(tests / "tests.csproj")],
-                   cwd=root, check=True, capture_output=True)
+    _dotnet(["new", "sln", "-n", "fixture"], cwd=root)
+    _dotnet(["sln", "add", str(lib / "lib.csproj"), str(tests / "tests.csproj")], cwd=root)
     # Restore under the fixture's full environment. The tracer then runs `dotnet test` in
     # the allowlisted child environment, which is not how a cold NuGet cache is filled.
-    subprocess.run(["dotnet", "restore"], cwd=root, check=True, capture_output=True)
+    _dotnet(["restore"], cwd=root)
     return root
 
 
 @pytest.fixture(scope="module")
 def csharp_project(tmp_path_factory) -> pathlib.Path:
     return _dotnet_project(tmp_path_factory.mktemp("csharp"))
+
+
+def test_a_truncated_nuget_config_is_replaced_with_xml(tmp_path):
+    """The Ubuntu job's error was an empty file at ~/.nuget/NuGet/NuGet.Config, not a
+    missing SDK. A fixture that cannot tell those apart will keep failing the suite."""
+    cfg = tmp_path / "NuGet.Config"
+    cfg.write_bytes(b"")
+    _nuget_config_must_parse(cfg)
+    tree = ElementTree.parse(cfg)
+    sources = [el.get("value") for el in tree.findall(".//packageSources/add")]
+    assert "https://api.nuget.org/v3/index.json" in sources
+
+
+def test_a_valid_nuget_config_is_left_alone(tmp_path):
+    cfg = tmp_path / "NuGet.Config"
+    body = ('<?xml version="1.0" encoding="utf-8"?>\n'
+            "<configuration><config /></configuration>\n")
+    cfg.write_text(body, encoding="utf-8")
+    _nuget_config_must_parse(cfg)
+    assert cfg.read_text(encoding="utf-8") == body
+
+
+def test_dotnet_retries_when_nuget_config_is_not_xml(tmp_path):
+    """MSBuild can truncate the file again after the repair and before `dotnet` reads
+    it. One retry that still sees the same sentence is the race; a different error is
+    not."""
+    cfg = tmp_path / "NuGet.Config"
+    cfg.write_bytes(b"")
+    attempts: list[int] = []
+
+    def run(args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise subprocess.CalledProcessError(
+                1, args,
+                output=b"/sdk/NuGet.targets(784,5): error : NuGet.Config is not valid XML. "
+                       b"Path: '/home/runner/.nuget/NuGet/NuGet.Config'.\n"
+                       b"error :   Root element is missing.\n")
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    _dotnet(["restore"], cwd=tmp_path, config=cfg, run=run)
+    assert attempts == [1, 1]
+    ElementTree.parse(cfg)
+
+
+def test_dotnet_does_not_retry_a_different_failure(tmp_path):
+    attempts: list[int] = []
+
+    def run(args, **kwargs):
+        attempts.append(1)
+        raise subprocess.CalledProcessError(1, args, output=b"error NU1101: Unable to find package\n")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        _dotnet(["restore"], cwd=tmp_path, config=tmp_path / "NuGet.Config", run=run)
+    assert attempts == [1]
 
 
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="dotnet is not on PATH")
