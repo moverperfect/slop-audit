@@ -68,21 +68,27 @@ class BuildSystem(TypedDict):
     test_reports: tuple[str, ...]
 
 
-# Maven reads these three properties to decide whether to run the suite at all, and a project
-# that sets any of them to true in its own <properties> ships a build where `mvn test` compiles
-# the tests and runs none of them. xuxueli/xxl-job sets maven.test.skip, and on 2026-11-11 a
-# plain `mvn test` there exited 0, wrote 161 class files and not one test report, which this
-# harness reported as "the suite ran no tests". It ships 23 test classes. Passing the same three
-# properties as user properties on the command line puts them back: a user property beats a pom
-# <properties> entry, so the suite the project ships runs.
+# WE DO NOT OVERRIDE A PROJECT'S OWN TEST SKIP. Adam ruled it on 2026-11-14 and the three
+# properties this module used to pass as user properties, -Dmaven.test.skip=false,
+# -DskipTests=false and -Dmaven.test.skip.exec=false, were removed on 2026-12-02.
 #
-# Overriding them does not make anything pass. Every failure the suite then has is read from
-# the reports and published: xxl-job's own run goes from no number at all to 2 tests, 1 of them
-# failing. What it stops measuring is which teams leave test execution switched on in their
-# release build, which is not what L1.19 asks. A project whose plugin <configuration> block
-# writes <skipTests>true</skipTests> is not reached by this, and nothing here edits a pom.
-_RUN_THE_TESTS = ("-Dmaven.test.skip=false", "-DskipTests=false",
-                  "-Dmaven.test.skip.exec=false")
+# What the override did. Maven reads those three to decide whether to run the suite at all, a
+# user property on the command line beats a pom <properties> entry, so passing them as false
+# made the suite run in a project that ships with it switched off. xuxueli/xxl-job sets
+# maven.test.skip in its root pom, and the override took its row from no number at all to 2
+# tests with 1 failing.
+#
+# Why it had to go, in his words: a non-running test being unacceptable covers our failures,
+# not a team's own decision to turn its suite off. The override also made our two rows
+# incomparable. Sa-Token writes the skip as a property, so we defeated it and published 92.9
+# per cent; elunez/eladmin writes it inside Surefire's own <configuration>, where no command
+# line reaches, so we published a refusal. The difference between those rows was ours and not
+# the projects'.
+#
+# What a row says now. A project that switches its own tests off gets the note
+# `_tests_switched_off_note` writes and no number, in either of the two ways a pom can do it,
+# and nothing here edits a pom. Every Maven reading taken between 2026-11-14 and 2026-12-02
+# over a project that skips by property came from the override and has to be retaken.
 
 # Maven is read first: a project carrying both builds its releases with Maven and keeps Gradle
 # for something else, so the pom decides.
@@ -106,7 +112,7 @@ _SYSTEMS: dict[str, BuildSystem] = {
         # without this flag reports 1831 of 3607 branches, over only the modules that compiled
         # before Maven gave up, and with it reports 2880 of 17634, over the project. A later
         # module's failure is still a failure, and the result still says "suite exit 1".
-        "arguments": ("-q", "-Djacoco.skip=true", "-fae", *_RUN_THE_TESTS),
+        "arguments": ("-q", "-Djacoco.skip=true", "-fae"),
         "init_script": False,
         "agent_from_environment": True,
         "exec_glob": None,
@@ -222,8 +228,9 @@ _SYSTEMS: dict[str, BuildSystem] = {
 # spellings mean the same thing to Surefire.
 _SKIPS = ("skip", "skipTests")
 _SUREFIRE_PLUGIN = "maven-surefire-plugin"
-# The same three switches `_RUN_THE_TESTS` passes as false, spelled as a pom spells them in
-# its own <properties> block. Read so that a row can say the override happened.
+# The three switches a pom can set in its own <properties> block to stop Maven running its
+# tests. Read so that a row can say the project turned them off, which is the whole of what it
+# says now that nothing turns them back on.
 _SKIP_PROPERTIES = ("maven.test.skip", "skipTests", "maven.test.skip.exec")
 
 
@@ -303,12 +310,11 @@ def _skip_property_in(pom: str) -> bool | None:
 # The two ways a Maven project switches its own tests off, and what a row says about each.
 # Both carry one `{}` for the poms that do it.
 #
-# A skip written as a PROPERTY is put back by `_RUN_THE_TESTS`, because a user property on the
-# command line beats a pom property, so its sentence says the override happened. This is the
-# disclosure that pays for that override: it buys a reading from a project that ships with its
-# suite switched off, and it costs the reader the ability to see that the project did.
-# xuxueli/xxl-job sets maven.test.skip in its root pom, and without the note its row reads
-# exactly like a project that runs its tests on every build.
+# A skip written as a PROPERTY used to be put back, because a user property on the command
+# line beats a pom property. It is left alone since 2026-12-02, so its sentence says what the
+# project did and that we left it, and the row carries no number. xuxueli/xxl-job sets
+# maven.test.skip in its root pom, and without the note its row reads exactly like a project
+# that runs its tests on every build.
 #
 # A literal `<skip>true</skip>` inside Surefire's own configuration beats the command line,
 # and the only way past it is to edit their pom, which this instrument does not do, so its
@@ -323,7 +329,7 @@ _SWITCHED_OFF = (
       "a plugin's own configuration")),
     (lambda pom: _skip_property_in(pom),
      ("; this project's own build does not run its tests ({} set maven.test.skip or skipTests "
-      "true) and this run passed those properties as false to run them")),
+      "true), and this harness leaves a project's own skip in place")),
 )
 
 
