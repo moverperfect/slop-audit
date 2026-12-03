@@ -22,15 +22,15 @@
 //! excluded from the coarse test, because an unknown count is a limit of ours and the
 //! finding is a claim about the audited code.
 //!
-//! The roll-up ADDS discriminators and does not multiply. Two states that decide the same
-//! branch multiply, and this version does not compose across states at all; within one
-//! state it sums the distinct discriminators, which is a lower bound on the true
-//! partition. Both are under-counts, and under-counting is the safe direction for a
-//! measure that only ever accuses: it can miss a coarse partition, never invent one. Every
-//! report that quotes the number says so.
+//! The roll-up ADDS discriminators within one state and does not multiply. Two states that
+//! decide the same branch multiply, and that product is `compose`: the per-function case
+//! count. Within one state, `roll_up` still sums the distinct discriminators, which is a
+//! lower bound on that state's own partition. A product of those sums is a floor (the
+//! per-state roll-up under-counts) and a ceiling (it assumes every combination of classes
+//! is reachable). Every report that quotes the number says both.
 
 use crate::nodes::{children, field, first_named, text};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 // Why a reaching-set could not be decided. Silence is a fact about the ANALYZER, so the
@@ -196,6 +196,117 @@ pub const UNKNOWN: Partition = Partition { classes: 0, ordered: false, counted: 
 /// class out of the domain, so n of them leave n+1 classes. Ordered survives only if every
 /// discriminator is ordered, since one unordered split is enough to defeat boundary
 /// selection over the whole domain.
+/// One distinct split of one state's domain, and the function whose decision reads it.
+///
+/// `classes` is 0 and `counted` is false when the split's width could not be recovered, or
+/// when the state it belongs to resolved PROMISCUOUS or UNRESOLVED. `function` is empty for
+/// a reference at module or class level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discriminator {
+    pub file: String,
+    pub function: String,
+    pub state: String,
+    pub key: String,
+    pub classes: i64,
+    pub counted: bool,
+}
+
+/// How many cases exhaustive coverage of one function needs.
+///
+/// `cases` is 0 when `counted` is false, because there is no number to report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCases {
+    pub file: String,
+    pub function: String,
+    pub cases: i64,
+    pub splits: usize,
+    pub counted: bool,
+}
+
+/// What exhaustive coverage of a repository would cost, function by function.
+///
+/// `cases` is the sum over the functions that have a count. `uncounted` is the number that
+/// have none, published beside it rather than folded in.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CaseSummary {
+    pub functions: usize,
+    pub counted: usize,
+    pub uncounted: usize,
+    pub cases: i64,
+    pub widest: Vec<FunctionCases>,
+}
+
+/// Every split this state imposes, attributed to the function holding each reference.
+///
+/// De-duplicated per function and per discriminator key. A state that decides nothing
+/// contributes nothing. A state that decides something and resolved PROMISCUOUS or
+/// UNRESOLVED contributes one uncounted split to every function that reads it.
+pub fn discriminators_of(reaches: &[Reach], enclosing: &[String], file: &str, state: &str,
+                         verdict: &str, drives_decision: bool) -> Vec<Discriminator> {
+    if !drives_decision {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    if verdict != NEUTRAL {
+        for fn_name in enclosing {
+            if !seen.insert((fn_name.clone(), state.to_string())) {
+                continue;
+            }
+            out.push(Discriminator {
+                file: file.to_string(), function: fn_name.clone(), state: state.to_string(),
+                key: verdict.to_string(), classes: 0, counted: false,
+            });
+        }
+        return out;
+    }
+    if reaches.is_empty() {
+        return out;
+    }
+    assert_eq!(reaches.len(), enclosing.len(),
+               "reaches and enclosing are one entry per reference");
+    for (reach, fn_name) in reaches.iter().zip(enclosing) {
+        if reach.kind != FINITE || !seen.insert((fn_name.clone(), reach.key.clone())) {
+            continue;
+        }
+        out.push(Discriminator {
+            file: file.to_string(), function: fn_name.clone(), state: state.to_string(),
+            key: reach.key.clone(), classes: reach.classes, counted: reach.counted,
+        });
+    }
+    out
+}
+
+/// The case count of each function: the product of the distinct splits its decisions read.
+///
+/// PRODUCT, not sum. Two states deciding inside one function multiply. One uncounted split
+/// takes the whole function's count with it, and `widest` caps the listed functions so a
+/// report over a large repository stays readable.
+pub fn compose(discriminators: &[Discriminator], widest: usize) -> CaseSummary {
+    let mut groups: BTreeMap<(String, String), Vec<&Discriminator>> = BTreeMap::new();
+    for d in discriminators {
+        groups.entry((d.file.clone(), d.function.clone())).or_default().push(d);
+    }
+    let mut rows: Vec<FunctionCases> = groups.into_iter().map(|((file, function), ds)| {
+        let counted = ds.iter().all(|d| d.counted);
+        let cases = if counted {
+            ds.iter().fold(1i64, |acc, d| acc * d.classes.max(1))
+        } else {
+            0
+        };
+        FunctionCases { file, function, cases, splits: ds.len(), counted }
+    }).collect();
+    rows.sort_by(|a, b| b.cases.cmp(&a.cases).then(a.file.cmp(&b.file)).then(a.function.cmp(&b.function)));
+    let counted_rows: Vec<&FunctionCases> = rows.iter().filter(|r| r.counted).collect();
+    let counted_n = counted_rows.len();
+    let cases = counted_rows.iter().map(|r| r.cases).sum();
+    let cap = widest.min(rows.len());
+    CaseSummary {
+        functions: rows.len(), counted: counted_n, uncounted: rows.len() - counted_n, cases,
+        widest: rows.into_iter().take(cap).collect(),
+    }
+}
+
 pub fn roll_up(reaches: &[Reach]) -> Partition {
     // Keyed, so the same split written in two places counts once. A map rather than a
     // dedup on the list: the reference keeps the LAST reach for a key, and a set would
@@ -432,5 +543,38 @@ mod tests {
         // reaches no decision and costs no tests. Across eleven repositories that terminal
         // decided 55 per cent of every reference the classifier read.
         assert_ne!(unmeasured("named_expression", "if_statement").kind, output().kind);
+    }
+
+    fn split(function: &str, state: &str, key: &str, classes: i64, counted: bool) -> Discriminator {
+        Discriminator {
+            file: "app.py".into(), function: function.into(), state: state.into(),
+            key: key.into(), classes, counted,
+        }
+    }
+
+    #[test]
+    fn two_states_deciding_in_one_function_multiply() {
+        // Four states of three classes each need 81 cases, not twelve.
+        let splits: Vec<_> = (0..4).map(|n| split("check", &format!("s{n}"), &format!("k{n}"), 3, true)).collect();
+        let summary = compose(&splits, 10);
+        assert_eq!(summary.widest[0].cases, 81);
+        assert_eq!(summary.cases, 81);
+    }
+
+    #[test]
+    fn one_uncounted_split_takes_its_whole_function_with_it() {
+        let splits = [split("check", "S", "k", 3, true), split("check", "T", "promiscuous", 0, false)];
+        let summary = compose(&splits, 10);
+        assert!(!summary.widest[0].counted);
+        assert_eq!(summary.widest[0].cases, 0);
+        assert_eq!(summary.uncounted, 1);
+        assert_eq!(summary.counted, 0);
+        assert_eq!(summary.cases, 0);
+    }
+
+    #[test]
+    fn a_state_that_decides_nothing_imposes_no_split() {
+        let reaches = [finite(500, false, "k")];
+        assert!(discriminators_of(&reaches, &["check".into()], "app.py", "S", NEUTRAL, false).is_empty());
     }
 }

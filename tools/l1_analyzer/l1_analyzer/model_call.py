@@ -10,7 +10,7 @@ THE REFUSAL NAMES ITSELF, and the first version did not. It returned None for al
 ways of not answering, so the sweep folded them into one bucket and printed "the model
 returned nothing usable". That sentence was false on 2026-08-19: `anthropic` is an
 optional extra and was not installed, so no request was ever made, and the first live
-sweep reported a model declining twice when no model had been asked once.
+sweep reports a model declining twice when no model was asked once.
 
 The four are not interchangeable to a reader. No key is a thing you fix in a file. No SDK
 is one command. A raised request is the network or the account. Only the fourth is a fact
@@ -80,9 +80,8 @@ class Block(Protocol):
 class Messages(Protocol):
     """The one call this module makes on a client.
 
-    It was `create` until 2026-09-06. The SDK refuses a non-streaming request whose
-    allowance suggests it may run longer than ten minutes, so every request is streamed and
-    `create` is no longer reached for at all."""
+    The SDK refuses a non-streaming request whose allowance suggests it may run longer
+    than ten minutes, so every request is streamed and `create` is never reached for."""
 
     def stream(self, **arguments: object) -> Streamed: ...
 

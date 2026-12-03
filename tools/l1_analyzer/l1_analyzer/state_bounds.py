@@ -49,6 +49,7 @@ from l1_analyzer import (
     state_census,
     state_enum,
     state_partition,
+    ts_nodes,
 )
 from l1_analyzer.indicators import (
     LANG_CFG,
@@ -70,7 +71,9 @@ from l1_analyzer.state_partition import (
     NEUTRAL,
     PROMISCUOUS,
     UNRESOLVED,
+    Discriminator,
     Partition,
+    Reach,
 )
 from l1_analyzer.state_reach import (
     _REACH_DEPTH,
@@ -81,6 +84,7 @@ from l1_analyzer.state_reach import (
 )
 from l1_analyzer.state_reading import (
     FileRead,
+    StateRead,
     StateReading,
 )
 from l1_analyzer.state_refs import bound_to as _bound_to
@@ -184,7 +188,32 @@ def _binding_line(refs: list[Node], sp: LangSpec) -> int:
     return min((r.start_point[0] + 1 for r in refs), default=1)
 
 
-def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: dict[str, int | None], immutable_ctors: set[str], instance: bool, hidden: frozenset[str], calls: CallContext | None) -> Finding:
+# How many functions the case list names. The counts beside it are over every function, so
+# the cap shortens the list and never the measurement. Stated here rather than defaulted on
+# the composer, so the one caller that sets it is the one place it can be changed.
+_WIDEST_FUNCTIONS = 50
+
+
+def _enclosing_names(refs: list[Node], sp: LangSpec) -> list[str]:
+    """The function each reference sits in, one entry per reference, in the same order.
+
+    The empty string for a reference at module or class level, outside every function. The
+    classifier's scope is the class or module, which spec section 4 requires, so this is the
+    only place the enclosing function is in hand: it is read where the references are and
+    carried from here, rather than re-derived later by a walk that would have to guess."""
+    found = [ts_nodes.enclosing_function(r, sp) for r in refs]
+    return [ts_nodes.function_label(f) if f is not None else "" for f in found]
+
+
+def _state_read(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: dict[str, int | None], immutable_ctors: set[str], instance: bool, hidden: frozenset[str], calls: CallContext | None) -> StateRead:
+    """One piece of state: its verdict, and the splits it imposes on each function that reads it.
+
+    The splits come back beside the finding rather than on it because a finding is one state
+    and a split is one state in one function, so the two are different records. Computing
+    them here is what makes the per-function product possible at all: the reaches exist for
+    the length of this call and nowhere else, and a second pass written to work out where
+    the first one probably looked is a guess wearing a measurement's name."""
+    reaches: list[Reach] = []
     # A state the language DECLARES immutable is settled before any reach is read: one
     # value, one class. This row replaced a `sp is LANG_SPEC["python"]` identity check,
     # which is the language conditional welded into shared code that this project objects
@@ -199,9 +228,11 @@ def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: di
         # order either way.
         verdict, drives, silence, construct, partition, silence_line = (
             NEUTRAL, False, "", "", state_partition.EMPTY, 0)
-        return {"state": key, "verdict": verdict, "drives_decision": drives, "file": rel,
-                "line": _binding_line(refs, sp), "silence": silence, "construct": construct,
-                "silence_line": silence_line, "partition": partition}
+        finding: Finding = {
+            "state": key, "verdict": verdict, "drives_decision": drives, "file": rel,
+            "line": _binding_line(refs, sp), "silence": silence, "construct": construct,
+            "silence_line": silence_line, "partition": partition}
+        return {"finding": finding, "discriminators": []}
     const = _immutable_const_verdict(refs, immutable_ctors, sp) if sp["immutable_ctor_rule"] else None
     if const is not None:
         # An immutable constant has a one-value domain, so its partition is one class.
@@ -212,11 +243,11 @@ def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: di
         # judgement is what let a read report unbounded while the writes it reads from
         # could only ever fill two cells.
         cells = _write_key_bound(refs, sp, closed_sets)
-        verdict, drives, silence, construct, partition, silence_line = _verdict(
-            # The recursion budget, stated where the recursion starts. It used to be a
-            # default on `_categorize` itself, so the one caller that sets it and the many
-            # recursive calls that spend it looked identical at the call site.
-            [_categorize(r, sp, closed_sets, cells, _REACH_DEPTH, calls) for r in refs], refs)
+        # The recursion budget, stated where the recursion starts. As a default on
+        # `_categorize` itself, the one caller that sets it and the many recursive calls
+        # that spend it look identical at the call site.
+        reaches = [_categorize(r, sp, closed_sets, cells, _REACH_DEPTH, calls) for r in refs]
+        verdict, drives, silence, construct, partition, silence_line = _verdict(reaches, refs)
         # An invoked slot earns NEUTRAL from the compositional rule; that rule has premises.
         if verdict == NEUTRAL and _injected_slot_premise_fails(refs, sp, instance):
             verdict, drives, silence, construct, partition, silence_line = (
@@ -227,7 +258,7 @@ def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: di
     # shape. The filter is handed the spec and decides for itself which of its rules this
     # language can carry - the accumulator rule serves all nine, the other three are still
     # Python-only - so the language gate lives with the rules rather than at the call site,
-    # where it used to withhold every rule from eight languages without saying so.
+    # where a shared default withholds every rule from eight languages without saying so.
     if verdict != NEUTRAL and state_bounds_filters.is_false_positive(
             key, refs, verdict, sp, tested_in_a_helper(refs, sp, calls)):
         verdict, drives, silence, construct, partition, silence_line = NEUTRAL, False, "", "", state_partition.EMPTY, 0
@@ -241,12 +272,18 @@ def _finding(key: str, refs: list[Node], rel: str, sp: LangSpec, closed_sets: di
     if key.rsplit(".", 1)[-1] in hidden:
         verdict, drives, silence, construct, partition, silence_line = (
             UNRESOLVED, True, state_partition.UNPARSED_REGION, "", state_partition.UNKNOWN, 0)
-    return {"state": key, "verdict": verdict, "drives_decision": drives, "file": rel,
-            "line": _binding_line(refs, sp), "silence": silence, "construct": construct,
-            # The reference the construct was read off, so the silence site can send the
-            # reader to the shape it names rather than to where the state was bound.
-            "silence_line": silence_line,
-            "partition": partition}
+    finding = {"state": key, "verdict": verdict, "drives_decision": drives, "file": rel,
+               "line": _binding_line(refs, sp), "silence": silence, "construct": construct,
+               # The reference the construct was read off, so the silence site can send the
+               # reader to the shape it names rather than to where the state was bound.
+               "silence_line": silence_line,
+               "partition": partition}
+    # Read AFTER the verdict settles, because every override above changes what this state
+    # costs the functions that read it: a filter clearing it to NEUTRAL makes it free, and
+    # an unparsed region makes it uncountable.
+    splits = state_partition.discriminators_of(
+        reaches, _enclosing_names(refs, sp), rel, key, verdict, drives)
+    return {"finding": finding, "discriminators": splits}
 
 
 def _named(name: str, sp: LangSpec) -> Callable[[Node], bool]:
@@ -276,6 +313,7 @@ def _analyze_file(root: Node, rel: str, sp: LangSpec, cfg: LangCfg, immutable_ct
     # through a gate the wrong shape happened to close.
     closed_sets = _collect_closed_sets(root) if sp["closed_set_rule"] else {}
     findings: list[Finding] = []
+    splits: list[Discriminator] = []
     visited: set[Site] = set()
     judged: set[Site] = set()
     # The names sitting inside regions this grammar left unparsed, for the whole file. Read
@@ -289,15 +327,19 @@ def _analyze_file(root: Node, rel: str, sp: LangSpec, cfg: LangCfg, immutable_ct
     for name in state_enum.keys_of(module):
         refs = _bound_to(_refs(root, _named(name, sp)), name, sp)
         if refs:
-            findings.append(_finding(name, refs, rel, sp, closed_sets, immutable_ctors,
-                                     instance=False, hidden=hidden, calls=calls))
+            read = _state_read(name, refs, rel, sp, closed_sets, immutable_ctors,
+                               instance=False, hidden=hidden, calls=calls)
+            findings.append(read["finding"])
+            splits.extend(read["discriminators"])
             judged |= state_enum.sites_of(module, name)
 
     if sp["scope_by_receiver"]:    # Go: state spans methods, grouped by receiver type
         for slot in state_enum.go_slots(root):
-            findings.append(_finding(slot["state"], slot["refs"], rel, sp, closed_sets,
-                                     immutable_ctors, instance=slot["writers_enumerable"],
-                                     hidden=hidden, calls=calls))
+            read = _state_read(slot["state"], slot["refs"], rel, sp, closed_sets,
+                               immutable_ctors, instance=slot["writers_enumerable"],
+                               hidden=hidden, calls=calls)
+            findings.append(read["finding"])
+            splits.extend(read["discriminators"])
             visited.add(slot["site"])
             judged.add(slot["site"])
 
@@ -307,8 +349,10 @@ def _analyze_file(root: Node, rel: str, sp: LangSpec, cfg: LangCfg, immutable_ct
         for key in state_enum.keys_of(cands):
             refs = _state_refs(cls, key, sp)
             if refs:
-                findings.append(_finding(key, refs, rel, sp, closed_sets, immutable_ctors,
-                                         instance=True, hidden=hidden, calls=calls))
+                read = _state_read(key, refs, rel, sp, closed_sets, immutable_ctors,
+                                   instance=True, hidden=hidden, calls=calls)
+                findings.append(read["finding"])
+                splits.extend(read["discriminators"])
                 judged |= state_enum.sites_of(cands, key)
 
     # State declared inside a record, which neither enumerator above can reach: both work
@@ -316,15 +360,17 @@ def _analyze_file(root: Node, rel: str, sp: LangSpec, cfg: LangCfg, immutable_ct
     # at its declaration and another at every use. record_state owns both halves, and it is
     # handed the keys already claimed for a record so it can stand down instead of reporting
     # the same slot twice (see its module docstring).
-    read = record_state.slots(root, sp, lambda cls: state_enum.instance_keys(cls, sp))
-    visited |= set(read["visited"])
-    for slot in read["slots"]:
-        findings.append(_finding(slot["state"], slot["refs"], rel, sp, closed_sets,
-                                 immutable_ctors, instance=slot["writers_enumerable"],
-                                 hidden=hidden, calls=calls))
+    records = record_state.slots(root, sp, lambda cls: state_enum.instance_keys(cls, sp))
+    visited |= set(records["visited"])
+    for slot in records["slots"]:
+        state = _state_read(slot["state"], slot["refs"], rel, sp, closed_sets,
+                            immutable_ctors, instance=slot["writers_enumerable"],
+                            hidden=hidden, calls=calls)
+        findings.append(state["finding"])
+        splits.extend(state["discriminators"])
         judged.add(slot["site"])
 
-    return {"findings": findings, "visited": visited, "judged": judged}
+    return {"findings": findings, "discriminators": splits, "visited": visited, "judged": judged}
 
 
 # object, not Any: the verdict payload mixes strings, counts, nested dicts and a findings
@@ -348,6 +394,10 @@ def _na(lang: str) -> StateReading:
         "census": state_census.uncounted(0),
         "findings": [],
         "bucketed": {"counts": {}, "paths": []},
+        # No function was read, so there is no case count. Zero functions carrying zero
+        # cases is the truth here and not a confident zero, because `uncounted` is zero too:
+        # nothing was found uncountable, nothing was found at all.
+        "cases": state_partition.compose([], _WIDEST_FUNCTIONS),
         "details": f"finite-testability classifier has no spec for {lang} yet",
     }
 
@@ -385,6 +435,7 @@ def classify(repo: Path, lang: str) -> StateReading:
             immutable_ctors |= _collect_immutable_ctors(root)
 
     findings: list[Finding] = []
+    splits: list[Discriminator] = []
     # The visit record, per file, in the census's site vocabulary. It is collected here rather
     # than re-derived later because only the enumerators know where they went: a second walk
     # written to work out where the first one probably looked is a guess wearing a
@@ -403,6 +454,7 @@ def classify(repo: Path, lang: str) -> StateReading:
         calls = state_callees.context(project, path, root, sp, follow=True) if project is not None else None
         read = _analyze_file(root, rel, sp, cfg, immutable_ctors, calls)
         findings.extend(read["findings"])
+        splits.extend(read["discriminators"])
         visited[rel] = read["visited"]
         judged[rel] = read["judged"]
 
@@ -432,6 +484,10 @@ def classify(repo: Path, lang: str) -> StateReading:
     findings.sort(key=lambda f: (_order[f["verdict"]], not f["drives_decision"], f["file"], f["line"]))
     silence = state_partition.silence_summary(findings, total)
     partition = state_partition.partition_summary(findings)
+    # The per-function product, which `partition` cannot carry because `partition` is per
+    # state. Capped at the widest 50 functions so a report over a large repository stays
+    # readable; the counts above the list are over every function.
+    cases = state_partition.compose(splits, _WIDEST_FUNCTIONS)
 
     # The independent denominator. Every number above this line - the counts, the resolvable
     # fraction, the silence index, the partition summary - is computed over the state THIS
@@ -451,6 +507,7 @@ def classify(repo: Path, lang: str) -> StateReading:
         "resolvable_fraction": resolvable,
         "silence": silence,
         "partition": partition,
+        "cases": cases,
         "census": census,
         "findings": findings,
         "bucketed": bucketed,
@@ -459,8 +516,11 @@ def classify(repo: Path, lang: str) -> StateReading:
             f"{counts[UNRESOLVED]} unresolved across {total} pieces of state; "
             f"resolvable fraction {resolvable}; silence {silence['fraction']}; "
             f"{partition['uncounted']} of {partition['deciding_states']} deciding partitions uncounted. "
-            "Cardinality is per state and does not compose: two states that decide the same "
-            "branch multiply, and this version reports each separately rather than guessing "
-            "the product."
+            f"Exhaustive coverage of {cases['counted']} of {cases['functions']} functions "
+            f"needs {cases['cases']:,} cases in all, with {cases['uncounted']} functions "
+            "carrying no count because a state they read is unbounded, undecided or of "
+            "unrecoverable width. The total is a floor and a ceiling at once: the per-state "
+            "roll-up sums where the truth multiplies, and the per-function product assumes "
+            "every combination of classes is reachable."
         ),
     }

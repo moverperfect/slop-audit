@@ -4,12 +4,12 @@ The slop audit is not a single methodology. It is **four nested methodologies th
 
 The four layers, in order of increasing cognitive demand:
 
-| Layer | Name | Cognitive demand | Phase | Curriculum level |
+| Layer | Name | Cognitive demand | Phase | Lowest rung that teaches it |
 |---|---|---|---|---|
-| **1** | Quantitative git-history assessment | Mechanical (no judgment) | Phase 0 | L1 Apprentice |
-| **2** | Quantitative artifact assessment | Mechanical (no judgment) | Phase 0 | L2 Practitioner |
-| **3** | Qualitative specified judgment | Trainable judgment with specified markers | Phase 0 | L3 Lead |
-| **4** | Architectural synthesis | Elite judgment, requires apprenticeship | Phase 1 | LV3 / LV4 Reviewer / Architect |
+| **1** | Quantitative git-history assessment | Mechanical (no judgment) | Phase 0 | Rung 1, Apprentice |
+| **2** | Quantitative artifact assessment | Mechanical (no judgment) | Phase 0 | Rung 2, Practitioner |
+| **3** | Qualitative specified judgment | Trainable judgment with specified markers | Phase 0 | Rung 3, Lead |
+| **4** | Architectural synthesis | Elite judgment, requires apprenticeship | Phase 1 | Rungs 4 to 7, Observer to Architect |
 
 The four layers separate two fundamentally different kinds of judgment. Layers 1 and 2 are mechanical: any trained assessor following the documented procedures will produce the same scores. Layer 3 is qualitative but specified: it requires informed judgment, but the judgment criteria are defined precisely enough that trained assessors produce consistent scores (inter-rater reliability targets are specified per dimension). Layer 4 is elite judgment that requires years of architectural experience and cannot be reduced to specified markers. The Phase 0 / Phase 1 boundary sits between Layer 3 and Layer 4: Phase 0 delivers Layers 1, 2, and 3; Phase 1 adds Layer 4.
 
@@ -23,7 +23,7 @@ The four layers separate two fundamentally different kinds of judgment. Layers 1
 
 **Why it matters strategically.** Layer 1 is the cheapest, fastest, most reproducible signal available, and it produces numbers a CPC member can verify themselves if challenged. Numbers that come from running git commands are harder to dispute than numbers that come from architectural judgment.
 
-**Curriculum level.** L1 Apprentice. A trained assessor can run the Layer 1 indicators after 1–2 days of training and 2 supervised practice runs. Inter-rater reliability is essentially perfect for this layer because the indicators are mechanical.
+**Rung.** 1, Certified Honest Apprentice. A trained assessor can run the Layer 1 indicators after 1–2 days of training and 2 supervised practice runs. Inter-rater reliability is essentially perfect for this layer because the indicators are mechanical.
 
 **Source.** Layer 1 is operationalized from Sections 4.7 and 4.8 of Wasserman 2026. The paper documents the indicators on the structured and unstructured natural-experiment conditions; this methodology generalizes them into a per-codebase assessment instrument.
 
@@ -37,7 +37,7 @@ The four layers separate two fundamentally different kinds of judgment. Layers 1
 
 **Why it matters strategically.** Layer 2 is the load-bearing mechanical defense of the methodology's defensibility. Every artifact-based finding can be reproduced by any other trained assessor in minutes. The CPC is not asked to trust judgment; the CPC is asked to look at the client's own files and confirm what is or is not there. The mechanical reproducibility is what makes the Slop Report non-disputable.
 
-**Curriculum level.** L2 Practitioner. A trained assessor can run Layers 1 and 2 after approximately one week of training and three supervised audits. The L2 certification criterion is inter-rater reliability: agreement with a reference assessor on at least 16 of 18 dimensions on a calibration codebase, where the agreement is measured at the artifact-finding level.
+**Rung.** 2, Certified Honest Practitioner. A trained assessor can run Layers 1 and 2 after approximately one week of training and three supervised audits. The Practitioner certification criterion is inter-rater reliability: agreement with a reference assessor on at least 16 of 18 dimensions on a calibration codebase, where the agreement is measured at the artifact-finding level.
 
 **Source.** Layer 2 is operationalized from Section 3.4 of Wasserman 2026 (which defines the 18 dimensions and their compliance framework mappings) and from Chapter 2 plus Appendix C of the working analysis document (which expands those mappings with per-dimension industry sources and threshold definitions). The 18-dimension catalog in Section 4 of this document is the operational instrument.
 
@@ -57,7 +57,7 @@ The Layer 3 markers are not arbitrary. They are designed to be applied consisten
 
 **Why it matters strategically.** Layer 3 is what allows Phase 0 to produce *meaningful* scores for dimensions where the meaningful question requires judgment, not just artifact recognition. Without Layer 3, dimensions like Pattern Sophistication, Architectural Philosophy, and Live Documentation would be either thin (Layer 2 mechanical only, missing the meaningful question) or out of scope for Phase 0 (deferred to elite judgment in Phase 1). With Layer 3, the meaningful question is answerable in Phase 0 by a trained assessor using specified markers, which is the key property that makes the methodology transferable beyond the original architect.
 
-**Curriculum level.** L3 Lead. A trained assessor can run Layers 1, 2, and 3 after approximately 2–3 weeks of training and 5 supervised audits. The L3 certification criterion is the ability to lead a complete Phase 0 engagement independently, including the Layer 3 marker assessment, with peer review confirming inter-rater reliability against another L3 or higher.
+**Rung.** 3, Certified Honest Lead. A trained assessor can run Layers 1, 2, and 3 after approximately 2–3 weeks of training and 5 supervised audits. The Lead certification criterion is the ability to lead a complete Phase 0 engagement independently, including the Layer 3 marker assessment, with peer review confirming inter-rater reliability against another Lead or higher.
 
 **Source.** Layer 3 is the part of the methodology that is *not* directly operationalized from Wasserman 2026, because the paper does not document the layered model. Layer 3 is the operational instrument added by this methodology document to make qualitative-but-trainable judgment a transferable skill rather than an apprenticeship-only skill. The specific markers per dimension are documented in Section 4 of this methodology document.
 
@@ -80,13 +80,13 @@ These are all questions a trained assessor cannot answer consistently. They requ
 
 **What it produces.** Qualitative findings with concrete recommendations, structured around the Honest Code principles and the contract testing methodology. The output is not a score; it is a list of architectural improvements with reasoning, priority, and recommended sequencing. Layer 4 findings are documented separately from the Slop Report scorecard, in a Phase 1 deliverable that the engagement produces during the build phase.
 
-**Why this is out of scope for Phase 0.** Phase 0 audits must be runnable by trained L3 Lead assessors at scale. Layer 4 cannot scale that way because the skill it requires does not transfer at training speed. Including Layer 4 in Phase 0 would either degrade the quality of the work (if L3 assessors attempted it without the underlying expertise) or limit Phase 0 to the few people who can do it (which collapses the engagement model). Layer 4 is therefore Phase 1 work, performed by senior architects during the build phase, where the cost of elite expertise is justified by the value of the build itself.
+**Why this is out of scope for Phase 0.** Phase 0 audits must be runnable by trained Leads at scale. Layer 4 cannot scale that way because the skill it requires does not transfer at training speed. Including Layer 4 in Phase 0 would either degrade the quality of the work (if Leads attempted it without the underlying expertise) or limit Phase 0 to the few people who can do it (which collapses the engagement model). Layer 4 is therefore Phase 1 work, performed by senior architects during the build phase, where the cost of elite expertise is justified by the value of the build itself.
 
-**The boundary in practice.** During a Phase 0 audit (Layers 1, 2, and 3), the L3 assessor may notice Layer 4 issues (violations of honest principles, dishonest patterns, architectural smells, deeper inconsistencies the Layer 3 markers do not catch). These are recorded as **flagged for Phase 1 follow-up** in a dedicated section of the Slop Report. They are not scored, not remediated, and not used to influence the Layer 2 + Layer 3 dimension scores. Section 6 of this document defines the format for flagged Layer 4 findings.
+**The boundary in practice.** During a Phase 0 audit (Layers 1, 2, and 3), the Lead may notice Layer 4 issues (violations of honest principles, dishonest patterns, architectural smells, deeper inconsistencies the Layer 3 markers do not catch). These are recorded as **flagged for Phase 1 follow-up** in a dedicated section of the Slop Report. They are not scored, not remediated, and not used to influence the Layer 2 + Layer 3 dimension scores. Section 6 of this document defines the format for flagged Layer 4 findings.
 
-The boundary is structural and load-bearing. An L3 assessor who attempts to do Layer 4 work during Phase 0 has committed a methodology violation. The forbidden behavior is not "exercising judgment" — Layer 3 is judgment — but "exercising judgment beyond the specified markers." If the markers do not produce a clear answer, the answer is "this dimension scores with the Layer 2 artifact result alone, the Layer 3 question is flagged for Phase 1 follow-up," not "the assessor uses their personal judgment to extend the Layer 3 scoring."
+The boundary is structural and load-bearing. A Lead who attempts to do Layer 4 work during Phase 0 has committed a methodology violation. The forbidden behavior is not "exercising judgment" — Layer 3 is judgment — but "exercising judgment beyond the specified markers." If the markers do not produce a clear answer, the answer is "this dimension scores with the Layer 2 artifact result alone, the Layer 3 question is flagged for Phase 1 follow-up," not "the assessor uses their personal judgment to extend the Layer 3 scoring."
 
-**Curriculum level.** LV1 through LV4 in the curriculum. LV1 is the prerequisite knowledge (read the Honest Code book, recognize patterns and antipatterns in static review). LV2 is supervised pairing with a senior reviewer during real-time AI generation. LV3 is leading live review of bounded modules under remote supervision. LV4 is leading unsupervised review on production engagements. The full progression takes 18+ months and requires substantial prior enterprise experience as a prerequisite. Most of the work is apprenticeship; the curriculum can structure and accelerate the progression but cannot create the underlying expertise from scratch.
+**Rungs.** 4 through 7 on the one ladder, each adding what the candidate is trusted to do alone. Rung 4, Observer, is the prerequisite knowledge (read the Honest Code book, recognize patterns and antipatterns in static review). Rung 5, Pair, is supervised pairing with an Architect during real-time AI generation. Rung 6, Reviewer, is leading live review of bounded modules under remote supervision. Rung 7, Architect, is leading unsupervised review on production engagements. The full progression takes 18+ months and requires substantial prior enterprise experience as a prerequisite. Most of the work is apprenticeship; the curriculum can structure and accelerate the progression but cannot create the underlying expertise from scratch.
 
 **Source.** Layer 4 is documented in this methodology only as a boundary marker. The actual Layer 4 work is supported by:
 
@@ -122,13 +122,13 @@ The four-layer structure exists because there are genuinely four different kinds
 3. **Layer 3 is qualitative but specified.** A trained assessor applies defined markers (pattern fitness, prescriptive vs descriptive language, convergent solutions to similar problems). The judgment criteria are explicit enough that two trained assessors produce consistent scores. This is trainable in weeks.
 4. **Layer 4 is qualitative and unspecifiable.** An elite architect recognizes hidden couplings, misapplied patterns, and architectural decisions whose consequences only manifest under operational stress. This requires years of experience and cannot be reduced to markers.
 
-Collapsing any two of these layers loses the distinction between the skills they require. The curriculum mapping is clean: each certification level adds exactly one layer. The Phase 0 / Phase 1 boundary is clean: Phase 0 covers Layers 1, 2, and 3; Phase 1 adds Layer 4. The inter-rater reliability targets are clean: each layer has its own.
+Collapsing any two of these layers loses the distinction between the skills they require. The curriculum mapping is clean: the first three rungs of the certification ladder add one layer each, and the four rungs above them advance through Layer 4 by degrees of supervision, because Layer 4 is an apprenticeship and an apprenticeship is measured by what the candidate is trusted to do alone (Section 8.1). The Phase 0 / Phase 1 boundary is clean: Phase 0 covers Layers 1, 2, and 3; Phase 1 adds Layer 4. The inter-rater reliability targets are clean: each layer has its own.
 
 ### 2.7 The Phase 0 / Phase 1 boundary, restated
 
-The boundary between Phase 0 and Phase 1 is the boundary between Layer 3 and Layer 4: between qualitative-but-trainable judgment (Phase 0, L3 Lead competency) and elite-judgment-by-apprenticeship (Phase 1, LV3+ competency). The boundary is structural and immutable within the methodology. Any attempt to move work across the boundary in either direction is a methodology violation:
+The boundary between Phase 0 and Phase 1 is the boundary between Layer 3 and Layer 4: between qualitative-but-trainable judgment (Phase 0, rung 3) and elite-judgment-by-apprenticeship (Phase 1, rungs 4 through 7). The boundary is structural and immutable within the methodology. Any attempt to move work across the boundary in either direction is a methodology violation:
 
-- An L3 Lead who attempts Layer 4 work during a Phase 0 audit has violated the methodology by exercising judgment beyond the specified markers.
+- A Lead who attempts Layer 4 work during a Phase 0 audit has violated the methodology by exercising judgment beyond the specified markers.
 - A Phase 1 reviewer who reduces Layer 4 work to Layer 3 markers has degraded the depth of architectural review and is not delivering Phase 1 value.
 
 The boundary is designed to keep Phase 0 transferable to trained assessors (so the engagement scales) and to keep Phase 1 valuable as the architectural review layer (so the engagement justifies its premium pricing).

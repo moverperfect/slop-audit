@@ -1,0 +1,121 @@
+# Sourced from tools/l1_analyzer/specs/01-test-harness.md and from nothing else. Section 9 of
+# that document settles everything declared here: a repository downloads into a directory of its
+# own, that directory survives the measurement, it is compressed off the machine afterwards, and
+# it comes back when the repository is measured again.
+#
+# What this module does NOT do is start or stop work. Section 9 says the harness starts nothing
+# new when the volume fills, and that belongs to whatever decides to measure a repository, not to
+# the module that moves one repository's directory about.
+
+module cache_archive
+
+  layer tooling
+
+  note "gives one repository its own package cache directory, compresses that directory off the machine once the repository is measured, and brings it back when the repository is measured again"
+
+  env R2_ENDPOINT : str | Absent
+  env R2_KEY_ID : str | Absent
+  env R2_SECRET : str | Absent
+
+  inputs  = { "cache:packages" : "the repository's own package cache directory on the measuring machine",
+              "file:archive"   : "the compressed copy of that directory, beside it on disk",
+              "file:volume"    : "the volume those two sit on, asked only how much room is left on it",
+              "HTTP"           : "the object storage the archives are kept in" }
+  outputs = { "cache:packages" : "the directory, written when an archive comes back and removed when one goes away",
+              "file:archive"   : "the compressed copy, written by compressing and by downloading",
+              "HTTP"           : "the archive sent to object storage" }
+
+  # ---- the records ----
+
+  type Repository = { name: str
+                      root: str }
+    note "one repository under measurement: the name it is published under and the directory its checkout sits in. The same two fields the suite_runs declaration carries, deliberately spelled the same, because a reader who meets Repository in both places must meet one record and not two"
+
+  type CacheDirectory = { repository: str
+                          path: str }
+    note "where one repository's downloads go. Section 9 settles that the directory is named for the repository and that the harness sets it, rather than inheriting whatever the machine's shell already pointed at, which is how 400 repositories came to share one folder"
+
+  type Destination = { endpoint: str
+                       key_id: str
+                       secret: str }
+    note "where the archives are kept and the credentials that reach it. Section 9 names Cloudflare R2, whose endpoint and credentials the machine already holds in its environment, and the specification forbids writing any of the three into this repository"
+
+  type Archive = { repository: str
+                   path: str
+                   bytes: int }
+    note "the compressed copy of one repository's directory: which repository it holds, where the compressed file sits, and how large it is. The size is kept because section 8 keeps everything a run produced, and because nothing yet knows what 400 of these come to"
+
+  type Stored = { repository: str
+                  key: str
+                  bytes: int
+                  local_removed: bool }
+    note "what happened when one repository's directory went away: which repository, the name the archive is kept under, how large it was, and whether the local copy was actually removed. The last field is separate because an archive that went up while the local copy stayed is not the same event as one that went up and freed the disk"
+
+  type Restored = { directory: CacheDirectory
+                    came_from_storage: bool }
+    note "where a repository's downloads will go, and whether anything was brought back into it. A repository measured for the first time has no archive, which is an ordinary answer and not a failure, so that case comes back with came_from_storage false and an empty directory rather than as a fault"
+
+  type Fault = { what: str
+                 instead: str }
+    note "what went wrong and what to do instead. A fault here means the archive could not be moved: a credential the environment does not hold, a directory that is not where it should be, or storage that would not answer"
+
+  # ---- the pure core ----
+
+  fn directory_for : (repository: Repository, root: str) -> CacheDirectory
+    note "the one place that decides where a repository's downloads go: one directory per repository, under the root it is given, named for the repository. Every package manager the harness starts is pointed here, so two repositories never share a download and two lanes never write to one directory"
+
+  fn archive_name_for : (base: str) -> str
+    note "the name a compressed directory is kept under, which is the thing it was made from plus one suffix. It serves both places a compressed directory needs a name. Given the directory's own path it answers with a file beside that directory and never inside it, which matters because a compressor writing into the tree it reads finds its own output. Given the repository's own name it answers with a storage key that begins with no slash, which matters because a key beginning with a slash makes an empty first segment in storage. One card and not two: the slop audit found that two cards here left one shape behind once every name and quoted string was erased, so what separated them was words"
+
+  fn stored_record : (repository: Repository, key: str, archive: Archive, local_removed: bool) -> Stored
+    note "gathers what happened into the record of it: the repository, the name the archive went up under, its size, and whether the local directory was really removed afterwards"
+
+  # ---- what the module asks the world ----
+
+  reader fn cache_on_disk : (directory: CacheDirectory) -> bool side_effect reads "cache:packages"
+    note "whether the repository's directory is where it should be. A send that compresses nothing would upload an empty archive and then delete a directory it never read, so this answer is taken before anything is compressed"
+
+  reader fn room_on_volume : (path: str) -> int side_effect reads "file:volume"
+    note "how many bytes are free on the volume that path sits on. Section 9 settles that this is asked of the standard library and never of the system's own df, because df's flags and output shape differ between the Mac and the Debian server, and a harness that shelled out to it would refuse every repository on one of the two machines while reporting a disk problem. This card decides nothing. It carries no floor, because no ruling sets one, and section 10 is explicit that the harness does not invent a number to refuse below. What it answers is recorded beside a failure so that a person reading the record can tell a repository that could not be archived from a volume that had no room for anybody"
+
+  reader fn archive_in_storage : (destination: Destination, key: str) -> bool side_effect reads "HTTP"
+    note "whether storage already holds an archive under that name. A repository measured for the first time has none, and that answer sends the measurement off with an empty directory rather than with a fault"
+
+  # ---- what the module writes ----
+
+  boundary_out fn compress : (directory: CacheDirectory, into: str) -> Archive side_effect reads "cache:packages" side_effect writes "file:archive"
+    note "compresses one repository's directory into the file it is given and answers with the archive, including how large it turned out. Nothing in the directory is left out, because section 9 keeps the bytes so that a later measurement installs what the first one installed"
+
+  boundary_out fn upload : (destination: Destination, archive: Archive, key: str) -> bool side_effect reads "file:archive" side_effect writes "HTTP"
+    note "sends the compressed archive to object storage under that name and answers whether it landed. Storage charges nothing to send data back out, so a later restore costs only the time it takes"
+
+  boundary_out fn remove_local : (directory: CacheDirectory) -> bool side_effect writes "cache:packages"
+    note "removes the repository's directory from the measuring machine and answers whether it went. It runs only after the upload has answered, because a directory deleted before its archive landed is the one way this module can lose bytes section 9 promised to keep"
+
+  boundary_out fn download : (destination: Destination, key: str, into: str) -> Archive side_effect reads "HTTP" side_effect writes "file:archive"
+    note "fetches the archive kept under that name into the file it is given, and answers with it"
+
+  boundary_out fn unpack : (archive: Archive, into: CacheDirectory) -> bool side_effect reads "file:archive" side_effect writes "cache:packages"
+    note "unpacks the archive into the repository's own directory and answers whether it unpacked, so the install that follows reads the bytes the first measurement installed"
+
+  # ---- the orchestrators ----
+
+  orchestrator fn send_away : (repository: Repository, destination: Destination, root: str) -> Stored | Fault invokes directory_for, archive_name_for, cache_on_disk, room_on_volume, compress, upload, remove_local, stored_record
+    note "works out where the repository's directory is and what its archive will be called, refuses when the directory is not there, compresses it, sends it to storage, and removes the local copy only once storage has said the archive landed. It answers with the record of all four facts. An upload that does not land leaves the directory alone and comes back as a fault. It reads the room left on the volume before compressing, and a compression that fails comes back with that number in the fault, because an archive is written beside the directory it is made from and a volume with no room for it fails in a way that looks like the repository's fault and is not"
+
+  orchestrator fn bring_back : (repository: Repository, destination: Destination, root: str) -> Restored | Fault invokes directory_for, archive_name_for, archive_in_storage, room_on_volume, download, unpack
+    note "works out where the repository's directory belongs and what its archive is called, asks storage whether an archive exists, and answers with an empty directory when none does. When one does, it downloads and unpacks it and answers with the directory and the fact that something came back. A download or an unpack that fails is a fault, because an install run against half an archive would measure a repository nobody can reproduce. It reads the room left on the volume first and carries that number into any such fault. It does not predict whether the archive fits, because what a compressed archive unpacks to is not known from its size, and a guess here would refuse a repository that would have fitted"
+
+  # ---- the doors ----
+
+  boundary_in fn send_to_storage : (repository: Repository, root: str) -> Stored | Fault invokes send_away side_effect reads "env:R2_ENDPOINT" side_effect reads "env:R2_KEY_ID" side_effect reads "env:R2_SECRET"
+    note "the way in for a repository that has been measured. It reads the three storage settings here, at the one door allowed to touch the environment, and resolves each one into the Destination it hands inward. A setting the environment does not hold comes straight back as a fault naming which of the three is missing, because an archive cannot be sent to a destination nobody configured"
+
+  boundary_in fn restore_from_storage : (repository: Repository, root: str) -> Restored | Fault invokes bring_back side_effect reads "env:R2_ENDPOINT" side_effect reads "env:R2_KEY_ID" side_effect reads "env:R2_SECRET"
+    note "the way in for a repository about to be measured. It reads the same three storage settings at the same wall, resolves them into a Destination, and faults on a missing one naming it. It answers where the repository's downloads go, whether or not anything was brought back into that directory"
+
+  chain sending   = send_to_storage -> send_away -> remove_local
+  chain bringing  = restore_from_storage -> bring_back -> unpack
+
+  entry "import:l1_analyzer.cache_archive.send_to_storage" -> send_to_storage
+  entry "import:l1_analyzer.cache_archive.restore_from_storage" -> restore_from_storage

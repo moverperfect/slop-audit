@@ -34,23 +34,23 @@ _NO_COUNTS = ('<?xml version="1.0"?>\n'
 def test_the_two_branch_counts_are_read_in_the_order_the_verdict_wants():
     """Covered first, then valid. The verdict takes (covered, total) and the report writes
     them the other way round, which is one transposition away from a coverage of 105%."""
-    assert csharp_trace._branch_totals(_FULL) == (38, 40)
+    assert csharp_trace._totals(_FULL, "branches") == (38, 40)
 
 
 def test_a_project_with_no_branches_reads_as_zero_of_zero():
-    assert csharp_trace._branch_totals(_NO_BRANCHES) == (0, 0)
+    assert csharp_trace._totals(_NO_BRANCHES, "branches") == (0, 0)
 
 
 def test_a_report_carrying_no_branch_counts_is_not_a_coverage_of_zero():
     """The refusal that must never become 0.0. A report without the attributes is a schema
     this reader does not know, and grading it Slop would publish a verdict on a repository
     whose coverage was never measured."""
-    assert csharp_trace._branch_totals(_NO_COUNTS) is None
+    assert csharp_trace._totals(_NO_COUNTS, "branches") is None
 
 
 def test_a_report_that_is_not_a_report_at_all_is_refused(tmp_path):
     for text in ("", "not xml", "<other branches-valid=\"3\"/>"):
-        assert csharp_trace._branch_totals(text) is None, text
+        assert csharp_trace._totals(text, "branches") is None, text
 
 
 @pytest.mark.parametrize(("covered", "valid", "band"), [
@@ -60,4 +60,6 @@ def test_a_report_that_is_not_a_report_at_all_is_refused(tmp_path):
 def test_the_bands_sit_where_the_specification_puts_them(covered, valid, band):
     """Over 90 Healthy, 60 to 90 Not Healthy, under 60 Slop. Held here because the sweep
     left them proved by nothing, and a band boundary that drifts is a grade that drifts."""
-    assert csharp_trace._coverage_verdict((covered, valid), 0, "dotnet 8", 300.0)["band"] == band
+    assert csharp_trace._coverage_verdict((covered, valid), 0, "dotnet 8", 300.0, "", None,
+                                          "collector", a_test_ran=True,
+                                          note="", tests_only=True)["band"] == band

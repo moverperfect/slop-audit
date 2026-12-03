@@ -11,6 +11,14 @@
 //! is disclosed: L1.18 is inflated by the whole I/O layer of every codebase it measures, and
 //! always was.
 //!
+//! A FIXED REFERENCE IS NOT FIXED STATE. `final`, `readonly` and `const` settle which object a
+//! field names and settle nothing about that object, so a field carrying one of them is decided
+//! by its declared type: the language's immutable list settles it, a class the same tree
+//! declares is decided by reading that class, an array counts whatever it holds, and a type the
+//! analyzer cannot open counts rather than clears. Clearing on the keyword alone cost Java 20
+//! median points and C# 11 over 253 repositories, because the objects a class depends on live
+//! in final fields in both languages.
+//!
 //! THE RATIO IS BOUND-AWARE. State whose reaching set the finite-testability classifier could
 //! bound does not count, because a literal-keyed read against a closed set is exhaustively
 //! testable and an unbounded accumulator is not. Reusing the classifier rather than writing a
@@ -209,6 +217,209 @@ fn declared_modifiers(decl: Node, src: &[u8]) -> BTreeSet<String> {
     words
 }
 
+/// What one field declaration says, with the parse tree left behind.
+///
+/// Three facts decide whether a field is state, and none of them needs a node: whether the
+/// source fixes the reference, what type the reference names, and whether that type is an
+/// array. Reading them out once is what lets the closure below run over plain data.
+///
+/// `names` is empty where the grammar recorded no type at all. That is not "no type", it is
+/// "a type nobody read", and the rule treats it as able to change for exactly that reason.
+#[derive(Debug, Clone)]
+pub struct FieldFact {
+    pub fixed: bool,
+    pub names: String,
+    pub array: bool,
+}
+
+/// What one repository's own class declarations say, as two sets of names.
+///
+/// `declared` is every class the tree declares. `changing` is those holding something able to
+/// change after a constructor has run. Both are facts about the repository, so both are
+/// settled once, before any file is scored.
+#[derive(Debug, Default)]
+pub struct RepoClasses {
+    pub declared: BTreeSet<String>,
+    pub changing: BTreeSet<String>,
+}
+
+/// A type whose elements are writable however fixed the reference is.
+const ARRAY_TYPES: &[&str] = &["array_type"];
+
+/// The classes one repository declares, by name, ALL of them under each name, each with the
+/// bytes it was read from.
+///
+/// Keeping one declaration per name was the first draft, and it decided which one by whichever
+/// file the walk reached first. junit4 declares `TestClass` twice and `ComparisonCompactor`
+/// twice, one of each holding a field anybody can write, so the answer for a field of that
+/// type depended on the order a directory listing came back in: this reader and the Python
+/// reference walked the 219 files differently and disagreed about 20 of junit4's 1542
+/// functions.
+///
+/// So both are kept, and `fact_can_change` is asked about every field of every one. L1.18
+/// matches a field reference by bare name and cannot tell which class was meant, and when it
+/// cannot tell, it counts.
+fn repo_class_types<'t>(roots: &'t [(String, tree_sitter::Tree, Vec<u8>)], cfg: &LangCfg)
+    -> std::collections::BTreeMap<String, Vec<(Node<'t>, &'t [u8])>> {
+    let mut found: std::collections::BTreeMap<String, Vec<(Node<'t>, &'t [u8])>> =
+        std::collections::BTreeMap::new();
+    for (_rel, tree, src) in roots {
+        for node in deep_nodes(tree.root_node(), cfg.class_decl_types) {
+            if let Some(named) = field(Some(node), "name") {
+                found.entry(text(Some(named), src)).or_default().push((node, src.as_slice()));
+            }
+        }
+    }
+    found
+}
+
+/// What each declared name holds, read off the tree once.
+///
+/// Every declaration under one name contributes its fields, so a name two files declare
+/// carries both lists and changes if either of them does.
+///
+/// The parse tree is walked here and nowhere after. The reference's first draft walked it
+/// inside the closure instead, once per class per pass, which cost 21.8 seconds on
+/// prestodb/presto and recomputed the same field list every time the set grew. Separating the
+/// reading from the deciding is what removes that, and it leaves the decision a function of
+/// plain data that a test can state without a parser.
+fn class_fields(roots: &[(String, tree_sitter::Tree, Vec<u8>)], cfg: &LangCfg)
+    -> std::collections::BTreeMap<String, Vec<FieldFact>> {
+    repo_class_types(roots, cfg).into_iter()
+        .map(|(name, declarations)| {
+            let facts = declarations.into_iter()
+                .flat_map(|(node, src)| deep_nodes(node, cfg.field_decl_types).into_iter()
+                          .map(move |decl| field_fact(decl, cfg, src)))
+                .collect();
+            (name, facts)
+        })
+        .collect()
+}
+
+/// One field declaration, reduced to the three facts that decide it.
+fn field_fact(decl: Node, cfg: &LangCfg, src: &[u8]) -> FieldFact {
+    let type_node = declared_type_node(decl);
+    FieldFact {
+        fixed: reference_is_fixed(decl, cfg, src),
+        names: type_node.map(|n| bare_type_name(n, src)).unwrap_or_default(),
+        array: type_node.is_some_and(|n| ARRAY_TYPES.contains(&n.kind())),
+    }
+}
+
+/// Which declared classes hold something able to change, closed over the holders.
+///
+/// A class holding a field the source leaves mutable goes in on the first pass. A class all of
+/// whose fields are fixed goes in when one of them names something able to change: an array, a
+/// class already in, or a type the tree does not declare and the language does not settle.
+/// Each pass can only add names, so the passes repeat until one adds nothing, and at that
+/// point every holder above a mutable field is in and nothing else is.
+///
+/// Pure, and it takes no parse tree: the facts arrive as data and the answer is a set of
+/// names. The set only grows and the names are finite, so it ends without a depth limit. Two
+/// classes holding each other end outside it, which is right, because neither holds anything
+/// that changes.
+fn changing_names(fields: &std::collections::BTreeMap<String, Vec<FieldFact>>,
+                  immutable: &[&str]) -> BTreeSet<String> {
+    let declared: BTreeSet<String> = fields.keys().cloned().collect();
+    let mut changing: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let found: BTreeSet<String> = fields.iter()
+            .filter(|(name, facts)| !changing.contains(name.as_str())
+                && facts.iter().any(|f| fact_can_change(f, &declared, &changing, immutable)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if found.is_empty() {
+            return changing;
+        }
+        changing.extend(found);
+    }
+}
+
+/// Whether the thing one field reaches can change after a constructor has run.
+///
+/// This is the question `final` does not answer. The keyword fixes the reference; this reads
+/// what the reference reaches. A field the source leaves mutable can change on its own
+/// account. So can an array, whatever it holds, since its elements are writable however fixed
+/// the name is. So can a type the grammar never recorded, because a type nobody read is not a
+/// type anybody settled, and so can a class already known to change.
+///
+/// A type on the language's immutable list cannot, and neither can a class the tree declares
+/// that nothing has put in the changing set. Those two are how a chain of immutable holders
+/// stays immutable and how two classes holding each other settle.
+///
+/// Everything else can. That default carries most of the effect on real code: the analyzer
+/// cannot open `java.sql.Connection`, so it cannot show the reference reaches something fixed,
+/// and counting the field is the answer that does not claim what it has not read.
+fn fact_can_change(fact: &FieldFact, declared: &BTreeSet<String>, changing: &BTreeSet<String>,
+                   immutable: &[&str]) -> bool {
+    if !fact.fixed || fact.array || fact.names.is_empty() {
+        return true;
+    }
+    if changing.contains(&fact.names) {
+        return true;
+    }
+    if immutable.contains(&fact.names.as_str()) {
+        return false;
+    }
+    !declared.contains(&fact.names)
+}
+
+/// The two name sets a Java or C# field marked final is decided against.
+pub fn repo_classes(roots: &[(String, tree_sitter::Tree, Vec<u8>)], cfg: &LangCfg)
+    -> RepoClasses {
+    let fields = class_fields(roots, cfg);
+    RepoClasses {
+        declared: fields.keys().cloned().collect(),
+        changing: changing_names(&fields, cfg.immutable_types),
+    }
+}
+
+/// Whether the source says this field names the same thing for the object's whole life.
+///
+/// True for a field carrying final, readonly or const, and true for a C# property with no
+/// setter, which says the same thing in the other spelling the language offers. This settles
+/// the REFERENCE and says nothing about what the reference reaches, which is why every caller
+/// asks about the declared type next.
+fn reference_is_fixed(decl: Node, cfg: &LangCfg, src: &[u8]) -> bool {
+    if declared_modifiers(decl, src).iter()
+        .any(|w| cfg.immutable_modifiers.contains(&w.as_str())) {
+        return true;
+    }
+    !is_settable(decl)
+}
+
+/// The node carrying a declaration's type, in both grammars.
+///
+/// Java hangs the type on the field declaration. C# hangs it one level down, on the
+/// `variable_declaration` inside the field, and hangs it on the declaration itself for a
+/// property. Asking the node and then asking its children reads all three without a
+/// per-grammar branch.
+///
+/// Nothing where the grammar recorded no type.
+fn declared_type_node<'t>(decl: Node<'t>) -> Option<Node<'t>> {
+    if let Some(own) = field(Some(decl), "type") {
+        return Some(own);
+    }
+    children(decl).into_iter().find_map(|child| field(Some(child), "type"))
+}
+
+/// A declared type's own name, without its type arguments, its package or its question mark.
+///
+/// `java.util.List<Order>` reads as `List`, because a list of immutable orders is still a list
+/// that accepts `add` and `clear`. Dropping the package is what matches a fully qualified name
+/// against a class the repository declares under its short name. Dropping the trailing `?` is
+/// what stops C#'s `readonly string? name` reading as state: the grammar wraps a nullable in
+/// its own node, so the text arrives as `string?` and misses the immutable list by one
+/// character.
+fn bare_type_name(type_node: Node, src: &[u8]) -> String {
+    let spelling = match field(Some(type_node), "name") {
+        Some(first) => text(Some(first), src),
+        None => text(Some(type_node), src),
+    };
+    let bare = spelling.split('<').next().unwrap_or("").trim().trim_end_matches('?');
+    bare.rsplit('.').next().unwrap_or("").to_string()
+}
+
 /// Java and C#: mutable state is every field not declared final, readonly or const.
 ///
 /// The old scan reached root children and one level below, and a field sits at root, class
@@ -218,18 +429,22 @@ fn declared_modifiers(decl: Node, src: &[u8]) -> BTreeSet<String> {
 /// locals out: both languages list a local declaration type among their assignment types, and
 /// a deep walk over that vocabulary would count every local as external state.
 ///
-/// Mutability is read from the declared modifiers rather than guessed from the name's casing,
-/// because both languages have a keyword for the property and it is already in the source.
-fn module_mutables_class_fields(root: Node, cfg: &LangCfg, src: &[u8]) -> BTreeSet<String> {
+/// Mutability is read from the source rather than guessed from the name's casing, because both
+/// languages have keywords for it. Those keywords are not the whole answer: they fix the
+/// reference, and `fact_can_change` reads the declared type to find out what the reference
+/// reaches.
+fn module_mutables_class_fields(root: Node, cfg: &LangCfg, classes: &RepoClasses,
+                                src: &[u8]) -> BTreeSet<String> {
     let mut mutables = BTreeSet::new();
     for decl in deep_nodes(root, cfg.field_decl_types) {
-        if declared_modifiers(decl, src).iter()
-            .any(|w| cfg.immutable_modifiers.contains(&w.as_str())) {
-            continue;
-        }
-        // A PROPERTY WITH NO SETTER CANNOT BE REASSIGNED, which is what `readonly` says about
-        // a field. C# spells the same fact two ways and the modifier check above reads one.
-        if !is_settable(decl) {
+        // A FIXED REFERENCE IS NOT FIXED STATE. `final` settles which object the field names
+        // and settles nothing about that object, so the declared type is read before the field
+        // is cleared. Measured on 2026-11-08 across 253 repositories, clearing on the keyword
+        // alone cost Java 20 median points and C# 11, because the objects a class depends on
+        // live in final fields in both languages. A PROPERTY WITH NO SETTER is read here too,
+        // because C# spells a fixed reference that second way and the modifier words miss it.
+        if !fact_can_change(&field_fact(decl, cfg, src), &classes.declared, &classes.changing,
+                            cfg.immutable_types) {
             continue;
         }
         for spelling in declared_names(decl, src) {
@@ -383,11 +598,12 @@ fn module_mutables_c(root: Node, cfg: &LangCfg, src: &[u8]) -> BTreeSet<String> 
 /// Dispatched on the scan the language DECLARES, and refused for a name no arm covers. A chain
 /// of flag tests used to fall through to the text heuristic, which is how TypeScript and C
 /// ended up on a scan nobody chose for them.
-pub fn module_mutable_names(root: Node, cfg: &LangCfg, src: &[u8]) -> Option<BTreeSet<String>> {
+pub fn module_mutable_names(root: Node, cfg: &LangCfg, classes: &RepoClasses, src: &[u8])
+    -> Option<BTreeSet<String>> {
     match cfg.module_scan {
         "python_fields" => Some(module_mutables_python(root, cfg, src)),
         "mutable_specifier" => Some(module_mutables_by_specifier(root, cfg, src)),
-        "class_fields" => Some(module_mutables_class_fields(root, cfg, src)),
+        "class_fields" => Some(module_mutables_class_fields(root, cfg, classes, src)),
         "c_declarations" => Some(module_mutables_c(root, cfg, src)),
         "text" => Some(module_mutables_text(root, cfg, src)),
         _ => None,
@@ -412,21 +628,10 @@ fn c_function_declarator<'t>(func: Node<'t>) -> Option<Node<'t>> {
 
 /// The declared name of a function node, in any of the nine languages.
 ///
-/// Eight of them put it on a name field. C does not, and reading that field alone returned
-/// nothing for every C function: harmless while no C function was ever counted, and a silent
-/// contract break the moment one was.
+/// One spelling, shared with the L1.18b composer: `nodes::function_label` is the ts_nodes
+/// original, and two copies of a grammar fact cannot disagree honestly, only drift.
 pub fn function_name(node: Node, src: &[u8]) -> String {
-    if let Some(named) = field(Some(node), "name") {
-        return text(Some(named), src);
-    }
-    let mut inner = c_function_declarator(node).and_then(|d| field(Some(d), "declarator"));
-    while let Some(n) = inner {
-        if n.kind() == "identifier" {
-            return text(Some(n), src);
-        }
-        inner = field(Some(n), "declarator");
-    }
-    String::new()
+    crate::nodes::function_label(node, src)
 }
 
 /// Go names its receiver per method. The first parameter list is the receiver list, and a
@@ -631,11 +836,16 @@ pub fn analyze(repo: &Path, language: &str) -> Indicator {
         }
     }
 
+    // What the repository's own classes settle, before any file is scored. A field marked
+    // final is decided against these two sets, and both are facts about the whole tree: a
+    // class declared in one file holds the fields of a class declared in another.
+    let classes = repo_classes(&roots, cfg);
+
     let mut total_funcs = 0usize;
     let mut mutable_funcs = 0usize;
     for (rel, tree, src) in &roots {
         let root = tree.root_node();
-        let Some(module_mutables) = module_mutable_names(root, cfg, src) else {
+        let Some(module_mutables) = module_mutable_names(root, cfg, &classes, src) else {
             // A language whose module scan nobody wrote. Refused whole rather than reported
             // as a repository whose functions touch no outside state.
             return row("n/a".into(), "n/a".into(),
@@ -682,10 +892,33 @@ mod tests {
         (parser.parse(&bytes, None).expect("a parse"), bytes)
     }
 
+    /// One source file read as its own repository, which is how every test below but the
+    /// two-file one states its case.
     fn mutables(source: &str, lang: &str) -> BTreeSet<String> {
-        let (tree, src) = parse(source, lang);
+        mutables_across(&[source], lang)
+    }
+
+    /// Several files read as one repository, because a field's declared type may be a class
+    /// another file declares and the closure settles the whole tree at once.
+    fn mutables_across(sources: &[&str], lang: &str) -> BTreeSet<String> {
         let cfg = lang::cfg(lang).expect("a language row");
-        module_mutable_names(tree.root_node(), cfg, &src).expect("a declared scan")
+        let roots: Vec<(String, tree_sitter::Tree, Vec<u8>)> = sources.iter().enumerate()
+            .map(|(i, source)| {
+                let (tree, src) = parse(source, lang);
+                (format!("f{i}"), tree, src)
+            })
+            .collect();
+        let classes = repo_classes(&roots, cfg);
+        let mut found = BTreeSet::new();
+        for (_rel, tree, src) in &roots {
+            found.extend(module_mutable_names(tree.root_node(), cfg, &classes, src)
+                         .expect("a declared scan"));
+        }
+        found
+    }
+
+    fn fact(fixed: bool, names: &str, array: bool) -> FieldFact {
+        FieldFact { fixed, names: names.to_string(), array }
     }
 
     #[test]
@@ -735,6 +968,151 @@ mod tests {
         assert!(found.contains("total"), "{found:?}");
         assert!(found.contains("hits"), "{found:?}");
         assert!(!found.contains("max"), "{found:?}");
+    }
+
+    #[test]
+    fn a_final_field_naming_a_changing_object_is_still_state() {
+        // The jedis case. `private final Pool pool` fixes the name and fixes nothing about
+        // the pool, which has a field anybody can write. Clearing on the keyword read
+        // redis/jedis at 12.0 per cent against the reference's 52.0.
+        let source = "class Pool { private int count; }\n\
+                      class Jedis { private final Pool pool; private final int max = 9; }\n";
+        let found = mutables(source, "java");
+        assert!(found.contains("count"), "{found:?}");
+        assert!(found.contains("pool"), "{found:?}");
+        assert!(!found.contains("max"), "{found:?}");
+    }
+
+    #[test]
+    fn a_chain_of_immutable_holders_stays_immutable_all_the_way_up() {
+        let source = "class Leaf { private final String name = \"x\"; }\n\
+                      class Mid { private final Leaf leaf; }\n\
+                      class Top { private final Mid mid; }\n";
+        let found = mutables(source, "java");
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn one_mutable_field_at_the_bottom_makes_every_holder_above_it_state() {
+        let source = "class Leaf { private int n; }\n\
+                      class Mid { private final Leaf leaf; }\n\
+                      class Top { private final Mid mid; }\n";
+        let found = mutables(source, "java");
+        for name in ["n", "leaf", "mid"] {
+            assert!(found.contains(name), "{name} missing from {found:?}");
+        }
+    }
+
+    #[test]
+    fn two_classes_holding_each_other_settle_outside_the_changing_set() {
+        // Neither holds anything that changes, so neither is state, and the closure has to
+        // reach that answer without a visited set or a depth limit.
+        let source = "class A { private final B b; }\nclass B { private final A a; }\n";
+        assert!(mutables(source, "java").is_empty());
+    }
+
+    #[test]
+    fn a_class_a_second_file_declares_is_read_the_same_way() {
+        // The classes are settled over the whole repository, because the type of a field in
+        // one file is a class declared in another on any real codebase.
+        let found = mutables_across(&["class Pool { private int count; }\n",
+                                      "class Jedis { private final Pool pool; }\n"], "java");
+        assert!(found.contains("pool"), "{found:?}");
+    }
+
+    #[test]
+    fn a_name_two_files_declare_counts_if_either_declaration_changes() {
+        // junit4 declares TestClass twice and ComparisonCompactor twice, one of each holding
+        // a field anybody can write. Keeping whichever declaration the file walk reached
+        // first made the answer depend on directory order, and this reader and the Python
+        // reference then disagreed about 20 of junit4's 1542 functions.
+        let calm = "class Holder { private final String name = \"x\"; }\n";
+        let busy = "class Holder { private int n; }\n";
+        let user = "class User { private final Holder held; }\n";
+        assert!(mutables_across(&[calm, busy, user], "java").contains("held"));
+        // And the order the files arrive in changes nothing.
+        assert!(mutables_across(&[busy, calm, user], "java").contains("held"));
+    }
+
+    #[test]
+    fn a_final_array_is_state_whatever_it_holds() {
+        // The elements are writable however fixed the name is.
+        let source = "class Buf { private final int[] data = new int[8]; }\n";
+        assert!(mutables(source, "java").contains("data"));
+    }
+
+    #[test]
+    fn a_final_field_of_a_type_the_tree_cannot_open_counts_rather_than_clears() {
+        // The analyzer cannot read `java.sql.Connection`, so it cannot show the reference
+        // reaches something fixed. Counting is the answer that claims nothing unread.
+        let source = "class Store { private final java.sql.Connection conn; }\n";
+        assert!(mutables(source, "java").contains("conn"));
+    }
+
+    #[test]
+    fn a_csharp_nullable_primitive_is_not_state() {
+        // The grammar wraps a nullable in its own node, so the type arrives as `string?` and
+        // misses the immutable list by one character.
+        let source = "class Row { readonly string? name; readonly int count; }\n";
+        let found = mutables(source, "csharp");
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_csharp_getter_only_property_is_decided_by_what_its_type_holds() {
+        // No setter says about a property what readonly says about a field, and it says it
+        // about the reference only.
+        let source = "class Pool { public int Count { get; set; } }\n\
+                      class Client { public Pool Held { get; } public string Name { get; } }\n";
+        let found = mutables(source, "csharp");
+        assert!(found.contains("Count"), "{found:?}");
+        assert!(found.contains("Held"), "{found:?}");
+        assert!(!found.contains("Name"), "{found:?}");
+    }
+
+    #[test]
+    fn the_closure_decides_a_holder_without_any_parse_tree() {
+        // The facts are plain data, which is what lets the rule be stated without a parser.
+        let fields = std::collections::BTreeMap::from([
+            ("Leaf".to_string(), vec![fact(false, "int", false)]),
+            ("Mid".to_string(), vec![fact(true, "Leaf", false)]),
+            ("Top".to_string(), vec![fact(true, "Mid", false)]),
+            ("Calm".to_string(), vec![fact(true, "String", false)]),
+        ]);
+        let changing = changing_names(&fields, &["int", "String"]);
+        assert!(changing.contains("Leaf") && changing.contains("Mid")
+                && changing.contains("Top"), "{changing:?}");
+        assert!(!changing.contains("Calm"), "{changing:?}");
+    }
+
+    #[test]
+    fn a_type_nobody_read_can_change_and_a_settled_one_cannot() {
+        let declared: BTreeSet<String> = ["Leaf".to_string()].into_iter().collect();
+        let quiet: BTreeSet<String> = BTreeSet::new();
+        let immutable = ["String"];
+        // No type recorded at all, which is not the same as no type.
+        assert!(fact_can_change(&fact(true, "", false), &declared, &quiet, &immutable));
+        // Fixed, declared here, and nothing has put it in the changing set.
+        assert!(!fact_can_change(&fact(true, "Leaf", false), &declared, &quiet, &immutable));
+        // Fixed and on the language's list.
+        assert!(!fact_can_change(&fact(true, "String", false), &declared, &quiet, &immutable));
+        // Fixed, and a name neither the list nor the tree settles.
+        assert!(fact_can_change(&fact(true, "Connection", false), &declared, &quiet, &immutable));
+        // Not fixed at all, so the type is never asked.
+        assert!(fact_can_change(&fact(false, "String", false), &declared, &quiet, &immutable));
+    }
+
+    #[test]
+    fn a_chain_longer_than_any_depth_limit_settles() {
+        // Sixteen links, longer than the depth limit the reference's first draft carried
+        // before the closure replaced it.
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("L0".to_string(), vec![fact(false, "int", false)]);
+        for i in 1..16 {
+            fields.insert(format!("L{i}"), vec![fact(true, &format!("L{}", i - 1), false)]);
+        }
+        let changing = changing_names(&fields, &["int"]);
+        assert_eq!(changing.len(), 16, "{changing:?}");
     }
 
     #[test]

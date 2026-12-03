@@ -31,7 +31,13 @@ Feature: state_bounds — the finite-testability classifier that grades every pi
     And a state never assigned in this file falls back to its earliest reference, which is right for an injected or inherited name
     But this changes no verdict and no count, only where the reader is sent
 
-  Scenario: _finding assembles the verdict for one piece of state
+  Scenario: _enclosing_names names the function each reference sits in
+    Given the references to one piece of state, in the order the reaches were built
+    When _enclosing_names reads the enclosing function of each one
+    Then it returns one name per reference, so the splits can be attributed to the functions that pay for them
+    But a reference at module or class level gets the empty name, grouped together rather than dropped
+
+  Scenario: _state_read assembles the verdict for one piece of state
     Given the state key, its references, the file path, the language spec, the fixed collections, the immutable constructors and whether the state belongs to an instance
     When _finding takes the constant shortcut if it applies, otherwise categorises every reference and combines them
     Then it returns the state, the verdict, whether it drives a decision, the file and binding line, the silence reason, the construct and the partition

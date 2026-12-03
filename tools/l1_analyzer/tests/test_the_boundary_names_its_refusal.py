@@ -35,7 +35,8 @@ def test_no_key_names_the_key(monkeypatch):
 def test_a_missing_sdk_names_the_sdk_not_the_model(monkeypatch):
     """The case that lied. An optional extra nobody installed is not a model declining."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-a-real-key")
-    _sdk = lambda: None
+    def _sdk():
+        return None
     reply = model_call.call("system", "user",  16, _sdk)
     assert reply["text"] is None
     assert reply["reason"] == model_call.NO_SDK
@@ -48,7 +49,8 @@ def test_a_raised_request_names_the_request(monkeypatch):
     def _boom():
         raise RuntimeError("connection reset")
 
-    _sdk = lambda: _boom
+    def _sdk():
+        return _boom
     reply = model_call.call("system", "user",  16, _sdk)
     assert reply["text"] is None
     assert reply["reason"] == model_call.CALL_FAILED

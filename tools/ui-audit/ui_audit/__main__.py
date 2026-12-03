@@ -101,7 +101,7 @@ def main():
             output='raw',
         )
 
-        print(f'\n--- Phase 2: Visual Verification ---')
+        print('\n--- Phase 2: Visual Verification ---')
         print(f'URL: {url}')
         print(f'Screenshots: {screenshot_dir}')
 

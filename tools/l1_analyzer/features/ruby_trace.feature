@@ -97,3 +97,10 @@ Feature: ruby_trace — running a Ruby repository's own suite to measure branch 
     When _on_path looks it up on PATH
     Then the path comes back, or nothing when the tool is not installed
     But nothing here decides whether an absent tool means the language is absent too
+
+  Scenario: _failed counts the failing tests the runner reported
+    Given the runner this project uses and what it printed
+    When _failed totals the failure counts across its summary lines
+    Then it returns that total, read from the runner's own summary
+    And both shapes are read, because one runner writes the count after the examples and the other writes failures and errors separately after the assertions
+    But the exit code is never the source, because it is non-zero for a broken build as well as for a failing test and cannot tell the two apart

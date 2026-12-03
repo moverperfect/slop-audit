@@ -30,7 +30,13 @@ tot_p=0
 for feat in "$featdir"/*.feature; do
   m=$(basename "$feat" .feature)
   [ -f "$pkg/$m.py" ] && continue
-  total=$(grep -cE '^  Scenario:' "$feat")
+  # The reserved scenario is not a function scenario and carries no @pending, so counting it
+  # here made the directory's own house form unpassable: a module with no code could never
+  # have every scenario tagged, because one of them must not be. The other branch below
+  # excludes it and this one did not, so the two branches disagreed about what a scenario is,
+  # and the exclusion is what has to be the same in both. Found 2026-11-29 by the first
+  # feature written for a module with no implementation.
+  total=$(awk '/^  Scenario:/ {sub(/^  Scenario: /,""); sub(/ .*$/,""); if ($0 != "undecidable") n++} END {print n+0}' "$feat")
   pending=$(grep -cE '^  @pending' "$feat")
   if [ "$total" -eq "$pending" ] && [ "$total" -gt 0 ]; then
     printf '%-26s %9s %9d   %s\n' "$m" "-" "$total" "spec only, $total pending implementation"
@@ -69,6 +75,11 @@ for src in "$pkg"/*.py; do
   # 2026-08-17 this script called both MISMATCH and left a reader to guess which. Declaring
   # the first with a tag is what makes the second detectable.
   pend=$(awk '/^  @pending/{p=1;next} /^  Scenario:/{if(p){sub(/^  Scenario: /,"");sub(/ .*$/,"");print} p=0} {if($0 !~ /^  @/) p=0}' "$feat" | sort -u)
+  # The reserved scenario left $scen above, so it must not be subtracted again through $pend.
+  # It was, until 2026-11-29: a feature tagging its undecidable scenario @pending reported one
+  # function scenario fewer than it has, and the row said MISMATCH with nothing missing and
+  # nothing extra. feature-gate.sh carried the same line and the same defect.
+  pend=$(printf '%s\n' "$pend" | awk '$0 != "undecidable"')
   missing=$(comm -23 <(printf '%s\n' "$funcs" | uniq) <(printf '%s\n' "$scen" | uniq))
   extra=$(comm -13 <(printf '%s\n' "$funcs" | uniq) <(printf '%s\n' "$scen" | uniq))
   extra=$(comm -23 <(printf '%s\n' "$extra" | grep . | sort -u) <(printf '%s\n' "$pend" | grep . | sort -u))

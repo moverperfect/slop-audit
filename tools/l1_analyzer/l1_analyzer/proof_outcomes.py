@@ -48,7 +48,7 @@ def body_asserts(body: str) -> bool:
 
     # An explicit stack, because this walk refuses to enter a nested function rather than
     # reading every node, which is the one thing `ts_nodes.descendants` cannot be asked for.
-    # It recursed until 2026-09-05, and parse-tree depth is set by the body being read.
+    # Iteration rather than recursion: parse-tree depth is set by the body being read.
     stack = [root]
     while stack:
         node = stack.pop()
@@ -80,8 +80,8 @@ def _classify_run(output: str, returncode: int) -> str:
     ran = "running " in output or "test result:" in output
     if returncode != 0:
         # Nothing ran and the compiler said nothing, so nothing we can see compiled
-        # anything. Called `error` until 2026-09-07, which named every way of failing to
-        # reach cargo after the event cargo would have reported.
+        # anything. Not `error`, which would name every way of failing to reach cargo
+        # after the event cargo would have reported.
         return "fail" if ran else "unrun"
     return "pass"
 

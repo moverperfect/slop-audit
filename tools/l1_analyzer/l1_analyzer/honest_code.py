@@ -34,11 +34,11 @@ from l1_analyzer import honest_code_markers as markers
 from l1_analyzer import honest_code_references as references
 from l1_analyzer import honest_code_rules as rules
 from l1_analyzer.boundary import boundary
+from l1_analyzer.harness import Reading
 from l1_analyzer.honest_code_embedded import Block, Unexamined, unexamined_blocks
 from l1_analyzer.honest_code_read import Source, read_tree
 from l1_analyzer.honest_code_rules import BROWSER_LANGUAGES, Finding
 from l1_analyzer.lang_spec import LANG_SPEC
-from l1_analyzer.pytest_trace import L1Result
 
 # Clauses that are ABOUT tests: how many mocks one carries, how much setup a step needs.
 # Measured over the test files rather than the production ones, because measuring only
@@ -51,9 +51,9 @@ _PARSED = frozenset({"python"})
 
 # The door. Every language the shared vocabulary covers has a suffix here, and a test holds
 # the two together: a language the vocabulary knows and the door refuses is a port that the
-# files it was written for can never reach. It listed four until 2026-08-27, so a Java, C#,
-# Go, Rust, Ruby or C file came back as one no reader here parses, before any clause was
-# asked. An unknown suffix is still refused rather than guessed at, because a tree read with
+# files it was written for can never reach. A suffix missing from this door turns its
+# language into a file no reader here parses, reported before any clause is asked.
+# An unknown suffix is refused rather than guessed at, because a tree read with
 # the wrong grammar produces findings about a file nobody read.
 _SUFFIXES = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript",
@@ -299,9 +299,9 @@ CLAUSES: tuple[Clause, ...] = (
                 "nothing here writes a log line through a receiver this reader knows, so "
                 "there was no edge to read. A language with no logging convention named in "
                 "the vocabulary is undecided rather than clean")),
-    # The two principles that had no clause until 2026-08-28. Twenty clauses over
-    # twenty-two principles meant "a hundred per cent" was a hundred per cent of what we
-    # measured, and we published more than we measured.
+    # The last two principles to get a clause. A clause short of twenty-two makes "a
+    # hundred per cent" a hundred per cent of what we measured, while we publish more
+    # than we measured.
     _clause(21, "P07", "References Resolve Statically", _PARTLY, references.unresolved_references,
             reads=_REPOSITORY,
             nothing_to_read=(
@@ -368,9 +368,8 @@ def read_source_text(text: str, path: str) -> Source:
     read is not a file with no violations, and reporting it clean is the exact failure this
     instrument exists to name."""
     # An unknown suffix is its own case, returned here, rather than a default folded into
-    # the lookup. Clause 18 flagged the `.get(suffix, "")` this used to be and was right to:
-    # a default files an input nobody wrote a rule for under an answer written for a
-    # different one. Ruff's SIM401 asks for the `.get` back, and the two rules genuinely
+    # the lookup. Clause 18 flags a `.get(suffix, "")` here and is right to: a default
+    # files an input nobody wrote a rule for under an answer written for a different one. Ruff's SIM401 asks for the `.get` back, and the two rules genuinely
     # disagree; this shape satisfies both by naming the unknown case instead of collapsing
     # it.
     suffix = Path(path).suffix
@@ -528,8 +527,8 @@ def _withheld(finding: Finding, reason: str) -> Allowed:
 def _skip_reason(clause: Clause, source: Source) -> tuple[str, str]:
     """Which KIND of undecided this clause is, and the sentence for a reader.
 
-    The kind is what a consumer buckets on. The sentence is what a person reads, and it
-    used to be the only thing separating three facts that mean different things."""
+    The kind is what a consumer buckets on. The sentence is what a person reads, and the
+    sentence alone cannot separate three facts that mean different things."""
     if clause["decides"] == _NOTHING:
         return NEVER, _WHY_NOT[_NOTHING]
     if not source["readable"]:
@@ -654,11 +653,10 @@ def assess_file(path: Path) -> Assessment:
     caller that cannot see the sibling reports a record extending a record as sharing an
     implementation.
 
-    This is what the write hook uses, and it disagreed with the commit gate about the same
-    file until 2026-08-31: the hook flagged it and the gate did not, so an agent got a
-    finding on every write that the commit then cleared. A hook whose findings the next
-    step withdraws teaches the agent that the hook is noise, which costs more than the
-    clause is worth.
+    This is what the write hook uses, and it must agree with the commit gate about the
+    same file. A hook that flags what the gate then clears gives an agent a finding on
+    every write that the commit withdraws, which teaches the agent that the hook is
+    noise and costs more than the clause is worth.
 
     The tree is searched from the nearest package or repository root, so the walk is bounded
     by what the file is part of rather than by whatever directory the caller stood in, and
@@ -765,13 +763,18 @@ def _named_under(repo: Path, path: Path) -> str:
         return str(path)
 
 
-class ConformityRow(L1Result):
+class ConformityRow(Reading):
     """L1.21's row on the panel: an indicator result, and the six readings that say what the
     share left out.
 
-    It was declared `L1Result`, which is a value, a band and a sentence, while nine fields
-    went out on every run. The card reads `findings` off it, and as far as anything could
-    tell it was reading a field the row had said it does not have.
+    It is not declared `L1Result`, which is a value, a band and a sentence, while nine
+    fields go out on every run. It is built on `Reading`, which is those three, and not on
+    `L1Result`, which is `Reading` plus the decision-point count only the coverage
+    indicator's static fallback produces. Inheriting from `L1Result` put that count in this
+    row's declared fields on 2026-11-12, where nothing writes it, and the test that holds the
+    written set against the declared set failed for exactly that reason. A row inheriting a
+    field it never writes is a row whose declaration overstates it. The card reads `findings` off it, so under that declaration
+    it would be reading a field the row says it does not have.
 
     Each of the six answers a question the number cannot. `undecided` is the clauses nobody
     could check, which are outside the share in both directions. `allowed` and `declared`

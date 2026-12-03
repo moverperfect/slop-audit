@@ -42,6 +42,31 @@ pub fn field<'t>(node: Option<Node<'t>>, name: &str) -> Option<Node<'t>> {
     node?.child_by_field_name(name)
 }
 
+/// ts_nodes.function_label: the declared name of a function node, in any of the nine languages.
+///
+/// Eight of them put it on a `name` field. C does not, and reading `name` alone returns
+/// nothing for every C function.
+pub fn function_label(node: Node, src: &[u8]) -> String {
+    if let Some(named) = field(Some(node), "name") {
+        return text(Some(named), src);
+    }
+    let mut declarator = field(Some(node), "declarator");
+    while let Some(d) = declarator {
+        if d.kind() == "function_declarator" {
+            let mut inner = field(Some(d), "declarator");
+            while let Some(n) = inner {
+                if n.kind() == "identifier" {
+                    return text(Some(n), src);
+                }
+                inner = field(Some(n), "declarator");
+            }
+            return String::new();
+        }
+        declarator = field(Some(d), "declarator");
+    }
+    String::new()
+}
+
 /// ts_nodes.first_named: a node's first named child, skipping punctuation and keywords.
 pub fn first_named<'t>(node: Option<Node<'t>>) -> Option<Node<'t>> {
     let n = node?;

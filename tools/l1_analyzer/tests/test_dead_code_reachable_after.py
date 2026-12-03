@@ -4,9 +4,9 @@ The table declares, per language, the node types that stay reachable after a `re
 `break` and therefore stop the unreachable-statement scan. A type that the grammar never
 emits in that position spares nothing: the row reads as protection and does nothing, and a
 reviewer who reads the table believes a guarantee the code does not give. Fifteen of the
-sixteen jump-target names in it were exactly that until 2026-08-16 - the switch and match
-arms of eight grammars, none of which is ever a sibling of a terminator, because only C
-spells a switch body with the same node it uses for every other block.
+sixteen jump-target names are exactly that - the switch and match arms of eight grammars,
+none of which is ever a sibling of a terminator, because only C spells a switch body with
+the same node it uses for every other block.
 
 So this test does not check the table against an opinion about the grammars. It parses one
 fixture per language, collects the types that ACTUALLY follow a terminator inside one of that

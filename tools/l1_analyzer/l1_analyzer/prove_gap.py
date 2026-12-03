@@ -56,9 +56,9 @@ def prove_one(gap: Gap, *,
     Returns the verdict, the explanation of the proposal that actually ran, its source, and
     what happened when it ran.
 
-    The last of those was dropped until 2026-09-06, so a retained proof reached a reader as
-    a test, a sentence saying what it asserts, and a claim that it failed, with nothing
-    saying how. Checking one meant re-running it by hand. A proof a reader cannot check is a
+    Without the last of those, a retained proof reaches a reader as a test, a sentence
+    saying what it asserts, and a claim that it failed, with nothing saying how, so
+    checking one means re-running it by hand. A proof a reader cannot check is a
     claim rather than a proof, which is the whole reason to publish one.
 
     A model that declined is a named outcome and nothing is run: the call still cost money,

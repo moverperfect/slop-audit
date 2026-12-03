@@ -342,9 +342,9 @@ def local_declared_shapes(source: Source) -> set[str]:
     shapes all the way down. Sixteen second-level exceptions in one adopter's file fired as
     violations before this existed.
 
-    It was called `local_exception_roots` and clears every declared shape, not just
+    Not `local_exception_roots`, because this clears every declared shape and not just
     exceptions: a TypedDict extending a TypedDict and a Protocol extending a Protocol reach
-    the same table and always did. The name described the case that prompted it rather than
+    the same table. That name describes the case that prompted it rather than
     the rule it implements, so a reader deciding whether a record shape was covered had to
     read the body to find out that it was."""
     spec, raw = source["spec"], source["raw"]
@@ -650,9 +650,9 @@ def strangler_migration(source: Source) -> list[Finding] | None:
     reach of this reader.
 
     The gate answers `never` for this clause before any checker runs, so this body is
-    unreachable. It used to return None, which reads to a caller exactly like a clause that
-    ran and found nothing; reaching it means that gate has stopped working, and a silent
-    None would let the failure arrive somewhere else as a clean result."""
+    unreachable. Returning None reads to a caller exactly like a clause that ran and found
+    nothing, and reaching this means that gate has stopped working, so a silent None would
+    let the failure arrive somewhere else as a clean result."""
     raise NotImplementedError(
         "clause 17 has no checker: nothing decides the strangler pattern, and the gate "
         "should have answered `never` before reaching this")

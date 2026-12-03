@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 from l1_analyzer import cli, indicators
 
-_REFINEMENTS = ["L1.18b", "path_cover", "thread_surface", "absolute_paths"]
+_REFINEMENTS = ["L1.18b", "L1.18p", "path_cover", "thread_surface", "absolute_paths"]
 
 
 @pytest.fixture

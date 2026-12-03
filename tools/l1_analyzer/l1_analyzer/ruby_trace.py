@@ -30,10 +30,9 @@ import shutil
 from pathlib import Path
 from typing import TypedDict
 
-from l1_analyzer import toolchain
+from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary, text_or_empty
-from l1_analyzer.pytest_trace import (
-    L1Result,
+from l1_analyzer.harness import (
     _first_line,
     _na,
     _run_untrusted,
@@ -41,6 +40,7 @@ from l1_analyzer.pytest_trace import (
     determinism_tally,
     resolve_via_shim,
 )
+from l1_analyzer.pytest_trace import L1Result
 
 # One summary line per runner: group(1) is the number of tests that ran, group(0)
 # is the whole line (surfaced verbatim when a seed fails). No summary line at all
@@ -48,6 +48,14 @@ from l1_analyzer.pytest_trace import (
 _SUMMARY = {
     "rspec": re.compile(r"(\d+) examples?, \d+ failures?[^\n]*"),
     "minitest": re.compile(r"(\d+) runs?, \d+ assertions?, \d+ (?:failures?|errors?)[^\n]*"),
+}
+
+# The failing count out of the same summary line. RSpec writes "5 examples, 2 failures" and
+# Minitest writes "5 runs, 9 assertions, 2 failures, 1 errors", so the two shapes differ in
+# where the number sits and both are read here rather than inferred from an exit code.
+_FAILURES = {
+    "rspec": re.compile(r"\d+ examples?, (\d+) failures?"),
+    "minitest": re.compile(r"\d+ runs?, \d+ assertions?, (\d+) failures?, (\d+) errors?"),
 }
 
 # `bundle exec` commands per runner. RSpec and Minitest each randomize order natively.
@@ -90,8 +98,9 @@ ResultSet = dict[str, Command]
 def _on_path(tool: str) -> str | None:
     """Where a tool is on PATH, or nothing.
 
-    One function and the tool's name at the call site. It was two, `_ruby` and `_bundle`,
-    identical once the one string in each was erased, which is the shape clause 1 names."""
+    One function and the tool's name at the call site. Two functions, `_ruby` and
+    `_bundle`, are identical once the one string in each is erased, which is the shape
+    clause 1 names."""
     return shutil.which(tool)
 
 
@@ -106,9 +115,9 @@ def _lock_has_rspec(repo: Path) -> bool:
     The other two are read independently, so a lock file that says nothing cannot by itself
     decide the answer, and when no signal fires the caller refuses with a reason.
 
-    The GEM ENTRY, not the substring. It was `"rspec" in <the whole file>`, which any
-    project depending on rspec-expectations satisfies, and that gem stands alone: a Minitest
-    project can use RSpec's matchers without RSpec. Such a project was read as an RSpec
+    The GEM ENTRY, not the substring. `"rspec" in <the whole file>` is satisfied by any
+    project depending on rspec-expectations, and that gem stands alone: a Minitest project
+    can use RSpec's matchers without RSpec. Such a project reads as an RSpec
     suite, and the harness then ran a binary that is not installed there."""
     return bool(_RSPEC_GEM.search(text_or_empty(repo / "Gemfile.lock")))
 
@@ -152,6 +161,15 @@ def _ran(runner: str, output: str) -> int:
     return sum(int(match.group(1)) for match in _SUMMARY[runner].finditer(output))
 
 
+def _failed(runner: str, output: str) -> int:
+    """Failing tests the runner reported across its summary lines.
+
+    Read from the runner's own count rather than from the exit code, which is non-zero for a
+    broken build as well as for a failing test and cannot tell the two apart."""
+    return sum(int(group) for match in _FAILURES[runner].finditer(output)
+               for group in match.groups())
+
+
 def _summary_line(runner: str, output: str) -> str:
     """The runner's summary line (e.g. '5 examples, 2 failures'), or the first output line -
     what turns a bare 0/5 into a reason a reader can act on."""
@@ -181,7 +199,7 @@ def _branch_totals(resultset: ResultSet) -> tuple[int, int]:
 
 
 def _coverage_verdict(covered: int, total: int, returncode: int, version: str,
-                      timeout_seconds: float) -> L1Result:
+                      timeout_seconds: float, said: str, a_test_ran: bool | None) -> L1Result:
     """L1.19 from a finished run and what SimpleCov's branch data carried. No I/O, so it can
     be asserted as a value.
 
@@ -198,25 +216,26 @@ def _coverage_verdict(covered: int, total: int, returncode: int, version: str,
     return coverage_verdict(
         covered=covered, total=total, returncode=returncode,
         timeout_seconds=timeout_seconds, no_report=missing, nothing_to_cover=missing,
-        how="SimpleCov branches", toolchain=version)
+        how="SimpleCov branches", toolchain=version, said=said, lines=None, a_test_ran=a_test_ran)
 
 
 def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override: str | None) -> L1Result:
     """L1.19 for Ruby: SimpleCov branch coverage from the suite's own coverage/.resultset.json.
     Bands match the spec: >90% Healthy, 60-90% Not Healthy, <60% Slop. `runtime_override` is
     accepted for a uniform harness signature and ignored: the target's shims select ruby."""
-    runner = _detect_runner(repo)
-    if runner is None:
-        return _na("no RSpec (spec/, .rspec, or rspec in Gemfile.lock) or Minitest (test/ + Rakefile) suite detected")
     ruby, bundle, env, prov = _pin(repo, timeout_seconds)
     if ruby is None or bundle is None:
         return _na("needs Ruby and Bundler (ruby, bundle) in PATH")
+    runner = _detect_runner(repo)
+    if runner is None:
+        return _na("no RSpec (spec/, .rspec, or rspec in Gemfile.lock) or Minitest (test/ + Rakefile) suite detected")
     version = _ruby_version(ruby, repo, timeout_seconds, env) + prov
 
     resultset_file = repo / "coverage" / ".resultset.json"
     run = _run_untrusted(_COVERAGE_COMMAND[runner](bundle), cwd=repo, env=env, timeout_seconds=timeout_seconds)
     if run.returncode == 124:
-        return _coverage_verdict(0, 0, run.returncode, version, timeout_seconds)
+        return _coverage_verdict(0, 0, run.returncode, version, timeout_seconds,
+                                 disclosure.tail(run.stdout, run.stderr), None)
     # SimpleCov must be started in the suite's spec_helper; it cannot be injected
     # non-invasively. No resultset means we cannot measure - n/a with the exact remedy,
     # never a 0.0 that reads as real-but-terrible coverage (a silent failure is a lie).
@@ -229,7 +248,8 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
         return _na("SimpleCov resultset was unreadable")
 
     covered, total = _branch_totals(resultset)
-    return _coverage_verdict(covered, total, run.returncode, version, timeout_seconds)
+    return _coverage_verdict(covered, total, run.returncode, version, timeout_seconds,
+                             disclosure.tail(run.stdout, run.stderr), None)
 
 
 # ---------------------------------------------------------------------------
@@ -254,10 +274,14 @@ def _determinism_verdict(per_seed: list[tuple[int, str]], runner: str, runs: int
         {"unit": "seed",
          "timed_out": "a randomized run timed out",
          "no_runs": "no randomized-order runs were made; determinism not measured",
-         "describe": f"randomized-order runs passed cleanly (under {version})"},
+         "describe": f"randomized-order runs passed cleanly (under {version})",
+         "build_failed": f"the tests all passed and the run did not, under {version}"},
         lambda output: _ran(runner, output) > 0,
         lambda output: _summary_line(runner, output),
         lambda returncode, output: f"exit {returncode}: {_first_line(output)}, under {version}",
+        # Both runners put the failure count in the same summary line the reader above
+        # already finds, so a non-zero count there is a failing test and nothing else is.
+        lambda output: _failed(runner, output) > 0,
         timeout_seconds=timeout_seconds,
     )
 
@@ -268,12 +292,12 @@ def test_determinism(repo: Path, runs: int, timeout_seconds: float, runtime_over
     <4/5 Slop. A run that builds nothing or runs no tests is not a determinism result, so
     return n/a with the reason rather than a misleading 0/5. When the suite runs but some
     tests fail, the failing seeds' summary lines are surfaced in details."""
-    runner = _detect_runner(repo)
-    if runner is None:
-        return _na("no RSpec (spec/, .rspec, or rspec in Gemfile.lock) or Minitest (test/ + Rakefile) suite detected")
     ruby, bundle, env, prov = _pin(repo, timeout_seconds)
     if ruby is None or bundle is None:
         return _na("needs Ruby and Bundler (ruby, bundle) in PATH")
+    runner = _detect_runner(repo)
+    if runner is None:
+        return _na("no RSpec (spec/, .rspec, or rspec in Gemfile.lock) or Minitest (test/ + Rakefile) suite detected")
     version = _ruby_version(ruby, repo, timeout_seconds, env) + prov
 
     per_seed: list[tuple[int, str]] = []

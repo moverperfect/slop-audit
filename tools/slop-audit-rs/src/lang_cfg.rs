@@ -61,6 +61,21 @@ pub struct LangCfg {
     pub function_types: &'static [&'static str],
     /// The modifier words that make a declared field unrebindable: final, readonly, const.
     pub immutable_modifiers: &'static [&'static str],
+    /// The types a reader may treat as settled once a constructor has run. `final` and
+    /// `readonly` fix a REFERENCE and say nothing about the object the reference reaches, so
+    /// the keyword alone cannot clear a field: `private final Connection connection` is a
+    /// fixed name for an object that changes under it. L1.18 therefore reads the declared
+    /// type as well, and clears the field only where the type is on this list or names a
+    /// class in the same tree that this list can settle all the way down.
+    ///
+    /// Deliberately short, and library types are on it only where the library publishes the
+    /// guarantee. A type absent from here and absent from the tree is COUNTED: the analyzer
+    /// cannot open that class, so it cannot show the reference is fixed, and counting is the
+    /// answer that does not claim what it has not read.
+    pub immutable_types: &'static [&'static str],
+    /// Where a class declaration sits, so a field's declared type can be decided by reading
+    /// the class rather than guessed from the name.
+    pub class_decl_types: &'static [&'static str],
     /// Node types that ARE a reach into instance state on their own, with no receiver to
     /// read: Ruby's instance variable and global variable.
     pub instance_field_types: &'static [&'static str],
@@ -110,6 +125,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["function_definition"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &[],
         member_access: "attribute",
         member_op: ".",
@@ -135,6 +152,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["function_item"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &[],
         member_access: "field_expression",
         member_op: ".",
@@ -160,6 +179,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["function_definition"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &[],
         member_access: "field_expression",
         member_op: "->",
@@ -185,6 +206,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &["field_declaration"],
         function_types: &["method_declaration", "constructor_declaration"],
         immutable_modifiers: &["final"],
+        immutable_types: &["BigDecimal", "BigInteger", "Boolean", "Byte", "Character", "Charset", "Class", "Double", "Duration", "Float", "Instant", "Integer", "LocalDate", "LocalDateTime", "LocalTime", "Locale", "Long", "OffsetDateTime", "Path", "Pattern", "Short", "String", "URI", "UUID", "ZonedDateTime", "boolean", "byte", "char", "double", "float", "int", "long", "short", "void"],
+        class_decl_types: &["class_declaration", "interface_declaration", "record_declaration", "enum_declaration"],
         instance_field_types: &[],
         member_access: "field_access",
         member_op: ".",
@@ -210,6 +233,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &["field_declaration", "property_declaration"],
         function_types: &["method_declaration", "constructor_declaration"],
         immutable_modifiers: &["const", "readonly"],
+        immutable_types: &["Boolean", "Byte", "Char", "DateOnly", "DateTime", "DateTimeOffset", "Decimal", "Double", "Guid", "Int16", "Int32", "Int64", "Regex", "Single", "String", "TimeOnly", "TimeSpan", "Type", "UInt16", "UInt32", "UInt64", "Uri", "bool", "byte", "char", "decimal", "double", "float", "int", "long", "nint", "nuint", "sbyte", "short", "string", "uint", "ulong", "ushort", "void"],
+        class_decl_types: &["class_declaration", "struct_declaration", "interface_declaration", "record_declaration", "record_struct_declaration", "enum_declaration"],
         instance_field_types: &[],
         member_access: "member_access_expression",
         member_op: ".",
@@ -235,6 +260,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["function_declaration", "function_expression", "generator_function_declaration", "method_definition", "arrow_function"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &[],
         member_access: "member_expression",
         member_op: ".",
@@ -260,6 +287,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["method", "singleton_method"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &["instance_variable", "global_variable"],
         member_access: "call",
         member_op: ".",
@@ -285,6 +314,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["function_declaration", "method_declaration"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &[],
         member_access: "selector_expression",
         member_op: ".",
@@ -310,6 +341,8 @@ pub const LANGS: &[LangCfg] = &[
         field_decl_types: &[],
         function_types: &["function_declaration", "function_expression", "generator_function_declaration", "method_definition", "arrow_function"],
         immutable_modifiers: &[],
+        immutable_types: &[],
+        class_decl_types: &[],
         instance_field_types: &[],
         member_access: "member_expression",
         member_op: ".",

@@ -66,6 +66,22 @@ Feature: state_partition — what a finite verdict carries beside the word "fini
     Then it returns a reach marked finite, carrying no class count and marked as not counted
     And it reports itself as not ordered, because order it has not established would be the optimistic direction
 
+  Scenario: discriminators_of attributes one state's splits to the functions whose decisions read them
+    Given every reach collected for one piece of state, and the function each reference sits in
+    When discriminators_of de-duplicates the finite reaches per function and per discriminator
+    Then it returns one split per distinct cut per function, so the same test in two functions costs each of them
+    And a state that decides nothing returns no split at all, whatever the width of its domain
+    And a state with no reach returns no split, because a one-value domain cuts nothing
+    But a state that decides something and resolved promiscuous or unresolved returns one uncounted split to every function reading it
+
+  Scenario: compose multiplies the splits inside each function and sums the products across the repository
+    Given the splits of every state in a repository, each naming the function that reads it
+    When compose groups them by function and multiplies the classes within each group
+    Then each function carries the product, because exhaustive coverage has to cross the classes of the states it decides on
+    And the repository total is the sum over the functions that have a count, since each function is covered on its own
+    And one uncounted split leaves its whole function with no count, which is reported beside the total and never folded into it
+    But the product is a floor and a ceiling at once, since the per-state roll-up adds where the truth multiplies and a product assumes every combination can occur
+
   Scenario: roll_up combines one state's references into the partition of its whole domain
     Given every reach collected for one piece of state
     When roll_up de-duplicates the finite ones by discriminator and sums them

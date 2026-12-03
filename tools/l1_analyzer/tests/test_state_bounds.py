@@ -162,7 +162,12 @@ def test_on_mode_is_additive_l18_identical_plus_l18b(tmp_path):
     off = indicators.compute_source_indicators(repo, "auto", False, 5, classify_state_bounds=False, python_executable=None, build_args=(), selected=None)
     on = indicators.compute_source_indicators(repo, "auto", False, 5, classify_state_bounds=True, python_executable=None, build_args=(), selected=None)
     assert on["L1.18"] == off["L1.18"]                 # the registered number never moves
-    assert set(on) - set(off) == {"L1.18b", "path_cover", "thread_surface", "absolute_paths"}  # the additive enrichments
+    # The additive enrichments. L1.18p joined them on 2026-11-07: promiscuous state mutation,
+    # defined after Paper A's collection had begun, so it is gated here for the same reason as
+    # the rest. A pre-registered run passes False and gets exactly the registered set, which
+    # is what makes an exploratory indicator safe to add at all.
+    assert set(on) - set(off) == {"L1.18b", "L1.18p", "path_cover", "thread_surface",
+                                  "absolute_paths"}
 
 
 def test_unsupported_language_is_na_not_guessed(tmp_path):

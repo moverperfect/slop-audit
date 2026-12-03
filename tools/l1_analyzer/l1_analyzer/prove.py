@@ -112,9 +112,9 @@ _CLEAN_VERDICTS = frozenset({"no-race-in-tests", "no-race-in-stress"})
 def proof_request(finding: ThreadFinding, context: str) -> ProofRequest:
     """Build a proof request from a thread-surface finding plus its code context.
 
-    The finding is the record the thread-safety reader produces, said so. It was declared
-    `dict`, which means a mapping of anything to anything, so the five fields read off it
-    below were five assumptions about a shape that is written down two modules away."""
+    The finding is the record the thread-safety reader produces, said so. Declared `dict`,
+    which means a mapping of anything to anything, the five fields read off it below are
+    five assumptions about a shape that is written down two modules away."""
     return {
         "kind": finding["kind"],
         "file": finding["file"],

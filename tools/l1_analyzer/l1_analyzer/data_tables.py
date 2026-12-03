@@ -6,11 +6,11 @@ repeated block is copied logic and a data table is not logic, so L1.13 discounts
 contents. One counts lines, the other skips tokens, and both need the same answer to the
 same question.
 
-They gave different answers for half a day on 2026-09-01, because the rule was written twice
-and I widened one copy. Both had been "a container literal spanning twelve lines or more",
-which reads how an author laid a table out rather than whether it holds any logic. That is
-the shape this package reports in other people's code: one fact with two owners and nothing
-checking they agree.
+The rule therefore lives here once. Written twice, the two copies drift the moment one is
+widened, which is the shape this package reports in other people's code: one fact with two
+owners and nothing checking they agree. "A container literal spanning twelve lines or more"
+is also the wrong rule on its own, because it reads how an author laid a table out rather
+than whether it holds any logic.
 
 The rule has two arms and neither covers the other. Long is data, because a container that
 big is a table whatever it holds and the size test was the original reason. Every element a
@@ -98,7 +98,7 @@ def _builds_a_table(node: Node, containers: frozenset[str], literals: frozenset[
 def _all_data(node: Node, containers: frozenset[str], literals: frozenset[str]) -> bool:
     """Whether every element under this container is data, all the way down.
 
-    Over an explicit stack, because it used to call itself once per level of nesting and a
+    Over an explicit stack, because calling itself once per level of nesting and a
     generated file is nested as deep as its generator felt like. One vocabulary written as
     two thousand nested lists exhausted the interpreter's stack, and what reached the person
     running it was not a repository it could not read: it was a traceback, and the whole

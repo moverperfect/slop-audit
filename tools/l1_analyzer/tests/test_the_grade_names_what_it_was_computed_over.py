@@ -60,7 +60,8 @@ def test_two_readings_that_quote_the_same_percentage_do_not_read_alike():
     much of the codebase."""
     before = _markdown(_state(neutral=973, promiscuous=53, unresolved=2187))
     after = _markdown(_state(neutral=1659, promiscuous=88, unresolved=1479))
-    line_of = lambda md: next(x for x in md.splitlines() if x.startswith("**Grade:"))
+    def line_of(md):
+        return next(x for x in md.splitlines() if x.startswith("**Grade:"))
     assert line_of(before) != line_of(after), line_of(before)
 
 

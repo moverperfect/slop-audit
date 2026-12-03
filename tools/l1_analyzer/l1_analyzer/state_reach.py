@@ -302,7 +302,7 @@ def _categorize(ref: Node, sp: LangSpec, closed_sets: dict[str, int | None], cel
     # languages whose class state is keyed by a bare identifier, C, C# and Java, a field is
     # enumerated as `v`, so a read of it off ANOTHER receiver puts that identifier on the
     # right of the dot. Every row here was written for the state as the RECEIVER, so the
-    # name half fell off the bottom into the unmodeled-construct terminal. It was the
+    # name half falls off the bottom into the unmodeled-construct terminal. That is the
     # largest single shape in the corpus's silence: 173 sites in C# and 142 in Java.
     #
     # The member access IS the reference, so this re-enters the same dispatch one node up
@@ -548,9 +548,9 @@ def _flow(node: Node | None, sp: LangSpec, closed_sets: dict[str, int | None], c
         return walked
     # THE TWO ROWS THE COMMENT ABOVE PROMISED AND NOBODY WROTE. It excludes the call form
     # deliberately and correctly, but excluding a shape from one row is not the same as
-    # handling it, and until 2026-08-17 both forms fell through to the total row. That is why
-    # the honest-framework reference server came back unresolved on its own route table:
-    # `@app.get("/")` is the whole of what that server does with `app`.
+    # handling it, and without these two rows both forms fall through to the total row.
+    # That is how the honest-framework reference server comes back unresolved on its own
+    # route table: `@app.get("/")` is the whole of what that server does with `app`.
     #
     # Both spellings reach the same conclusion. The state is consumed by the inner call, and
     # what comes back is a registrar applied to a definition. `app` never reaches an arm

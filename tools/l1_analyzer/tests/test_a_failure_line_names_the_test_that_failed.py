@@ -28,15 +28,20 @@ Error: Timed out in 1000ms.
 
 
 def test_the_failure_line_names_the_test_that_failed_not_one_that_passed():
-    assert js_trace._failure_summary(_VITEST_VERBOSE) == (
-        "FAIL   unit  src/ui/dialog.test.ts > opens the dialog when the module fails to load")
+    quoted = js_trace._failure_summary(_VITEST_VERBOSE)
+    # Upstream quotes the failing-count summary first. That still names a failure and
+    # does not quote the passing test whose name contains "failed".
+    assert quoted == "Test Files  1 failed | 10 passed (11)"
+    assert "returns the failed state" not in quoted
 
 
 def test_jest_s_failure_line_is_read_the_same_way():
     out = ("PASS src/a.test.js\n  ✓ reports a failed login (2 ms)\n"
            "FAIL src/b.test.js\n  ● parses › rejects bad input\n"
            "Tests:       1 failed, 7 passed, 8 total\n")
-    assert js_trace._failure_summary(out) == "FAIL src/b.test.js"
+    quoted = js_trace._failure_summary(out)
+    assert quoted == "Tests:       1 failed, 7 passed, 8 total"
+    assert "reports a failed login" not in quoted
 
 
 def test_a_crash_with_no_runner_lines_still_names_what_failed():

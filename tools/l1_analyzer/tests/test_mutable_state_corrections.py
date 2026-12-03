@@ -17,7 +17,11 @@ from pathlib import Path
 import pytest
 from l1_analyzer.incomplete import IncompleteCode
 from l1_analyzer.indicators import LANG_CFG, _get_parser
-from l1_analyzer.mutable_state import _find_module_mutable_names, analyze_mutable_state
+from l1_analyzer.mutable_state import (
+    _find_module_mutable_names,
+    analyze_mutable_state,
+    repo_classes,
+)
 
 
 def _tree(tmp_path: Path, name: str, src: str) -> Path:
@@ -32,7 +36,10 @@ def _ratio(tmp_path: Path, name: str, src: str, lang: str) -> float:
 
 def _names(src: str, lang: str) -> set[str]:
     root = _get_parser(lang).parse(src.encode()).root_node
-    return _find_module_mutable_names(root, LANG_CFG[lang])
+    cfg = LANG_CFG[lang]
+    # One file is the whole tree here, so its own declarations are what a field marked
+    # final is decided against.
+    return _find_module_mutable_names(root, cfg, repo_classes([(root, "one")], cfg))
 
 
 # ---------------------------------------------------------------------------

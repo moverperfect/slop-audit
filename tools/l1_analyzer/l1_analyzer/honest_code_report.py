@@ -117,9 +117,9 @@ def hook_report(assessment: Assessment) -> str:
     name = assessment["path"]
     lines: list[str] = []
     for block in assessment["unexamined"]:
-        # A block that fires nothing is not worth an agent's attention mid-edit. It was read
-        # by every clause that could read it and they found nothing, and the language it was
-        # named as may well be wrong: a database driver's SQL is accepted whole by the ruby
+        # A block that fires nothing is not worth an agent's attention mid-edit. Every
+        # clause that could read it found nothing, and the language it is named as may well
+        # be wrong: a database driver's SQL is accepted whole by the ruby
         # grammar and there is no SQL grammar. Printing that guess on every query is what
         # teaches an agent to skip the output.
         for finding in block["findings"]:

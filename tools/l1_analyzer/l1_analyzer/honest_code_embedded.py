@@ -145,11 +145,11 @@ def unexamined_blocks(source: Source,
 def _blocks_in(text: str, own: str, line: int) -> list[Block]:
     """Every block of another language inside this text, one entry per element.
 
-    One entry per BLOCK was wrong and it was wrong quietly. Page content usually carries a
-    style element and a script element together, and returning a single language reported
-    whichever was found first while dropping the other, so a record read as though the
-    block had been accounted for. Which one survived depended on the order they came out of
-    the tree.
+    One entry per BLOCK is wrong, and wrong quietly. Page content usually carries a style
+    element and a script element together, so returning a single language reports whichever
+    is found first and drops the other, leaving a record that reads as though the whole
+    block were accounted for. Which one survives depends on the order they come out of the
+    tree.
 
     Each entry carries its own line and its own size. Reporting the whole block's size
     against one language says the entire string was that language, and giving both elements

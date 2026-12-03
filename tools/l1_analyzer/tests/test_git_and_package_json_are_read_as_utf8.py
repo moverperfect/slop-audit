@@ -74,7 +74,7 @@ def test_a_package_json_is_read_as_utf8(tmp_path):
         encoding="utf-8")
 
     printed = _in_the_locale(
-        "import sys; from pathlib import Path; from l1_analyzer import js_trace;"
-        "print(js_trace._package_json(Path(sys.argv[1]))['scripts']['test'])",
+        "import sys; from pathlib import Path; from l1_analyzer import js_targets;"
+        "print(js_targets._package_json(Path(sys.argv[1]))['scripts']['test'])",
         str(tmp_path))
     assert printed.strip() == "vitest"

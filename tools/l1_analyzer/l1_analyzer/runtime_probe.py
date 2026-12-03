@@ -219,7 +219,7 @@ def dotted_name(module: Path, root: Path) -> str:
 class Watched(TypedDict):
     """What one watched run produced, and why it produced nothing when it did.
 
-    The reason is the whole point of the pair. A run that crashed used to come back as an
+    The reason is the whole point of the pair. A run that crashed comes back as an
     empty list, and every runtime property was then reported UNOBSERVED, which reads as
     "your suite never exercised this" about a suite that was never watched at all. That is
     this instrument's own bug category, inside the instrument."""
