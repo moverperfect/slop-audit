@@ -300,9 +300,9 @@ def test_two_of_the_three_labelled_paths_are_gone_and_the_third_is_a_reach_limit
 
 
 def test_the_rule_reads_a_raise_as_a_refusal_the_same_as_a_return():
-    """`_refuses` accepted a returned refusal and not a raised one until 2026-08-16, so the
-    same repair spelled two ways got two answers. That mattered the moment the sanctioned
-    refusal in this package became `raise incomplete.refuse(...)`, spelled as a raise
+    """`_refuses` accepts a refusal returned and a refusal raised, because the same repair
+    spelled two ways must not get two answers. The sanctioned refusal in this package is
+    `raise incomplete.refuse(...)`, spelled as a raise
     precisely so a caller cannot ignore it. Both spellings now cut the path, and the return
     spelling stays here as the control."""
     raised = _scan(
@@ -376,13 +376,12 @@ def test_a_returned_refusal_that_explains_nothing_is_still_convicted():
 
 
 def test_the_l1_15_path_is_gone_and_the_checker_is_what_says_so(vacuity_of_the_package):
-    """It was four until 2026-08-15. L1.15's `if total_loc > 1000 else 0.0` was the
-    headline instance in this module's own docstring, and removing the floor removed the
-    path. This assertion is the one that matters about the fix: the check that found the
-    defect without being told where it was is the check that now reports it absent, so the
-    evidence is independent of the test that drove the change.
+    """L1.15's `if total_loc > 1000 else 0.0` is the headline instance of this module's
+    own rule, and removing the floor removes the path. This assertion is the one that
+    matters: the check that found the defect without being told where it was is the check
+    that reports it absent, so the evidence is independent of the test that drove it.
 
-    The refusal it was replaced with is not a second instance. `total_loc == 0` returns
+    The refusal that replaces it is not a second instance. `total_loc == 0` returns
     band `n/a`, and a refusal is what the rule looks for on that branch; a fix that kept
     publishing a verdict over nothing would still be found here."""
     result = vacuity_of_the_package

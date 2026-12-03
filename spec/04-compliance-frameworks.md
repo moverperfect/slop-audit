@@ -2,9 +2,7 @@
 
 **One statement, in one place.** Every other document points here rather than repeating the list.
 
-Five statements of this set existed before 2026-09-04 and no two agreed. The published paper named six. The repository README named five. The dimensions README template named seven, two of which appear in no dimension at all. The peer-review strategy named ten. The dimension files themselves cite twelve.
-
-A claim about compliance coverage is the one most likely to be checked. So it gets one owner.
+A claim about compliance coverage is the claim a client is most likely to check. So it gets one owner, and a second copy of it anywhere is a defect.
 
 ## The six the instrument claims
 

@@ -20,7 +20,6 @@ Honest Code shape (enforced, not aspirational):
 
 from __future__ import annotations
 
-import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable
@@ -30,6 +29,7 @@ from typing import TYPE_CHECKING, TypedDict
 from tree_sitter import Node, Parser
 
 from l1_analyzer import (
+    build_systems,
     c_trace,
     csharp_trace,
     data_tables,
@@ -221,14 +221,27 @@ class ExternalRun(TypedDict):
 
 
 def _run_external(cmd: list[str], cwd: Path) -> ExternalRun:
+    """Run one external tool and return what it printed. UTF-8, named rather than inherited.
+
+    `text=True` alone decodes with whatever the host calls its locale encoding, which is UTF-8
+    on Linux and macOS and the ANSI codepage on Windows. Every tool this drives prints UTF-8,
+    so on Windows a repository whose filenames are not Latin-1 killed the thread reading the
+    pipe: babalae/better-genshin-impact ships Chinese filenames, `git ls-files -z` printed
+    them, and cp1252 refused byte 0x8d. `done.stdout` was then None, L1.14 called `.split` on
+    it, and the whole audit of that repository ended in AttributeError with no row at all.
+
+    `errors="replace"` rather than a raise, because a byte this cannot decode is a fact about
+    one filename and not a reason to lose the other nineteen indicators.
+
+    `or ""` because the type says `output: str` and a reader downstream believed it. A decode
+    that produced nothing is an empty string, which every caller already handles, and not None.
+    """
     try:
-        # UTF-8, which is what git writes, rather than the locale's code page. `text=True` read
-        # cp1252 on Windows, and one undefined byte in a commit message came back as None.
-        done = subprocess.run(cmd, cwd=str(cwd), encoding="utf-8", errors="replace",
-                              capture_output=True, check=False)
+        done = subprocess.run(cmd, cwd=str(cwd), text=True, capture_output=True, check=False,
+                              encoding="utf-8", errors="replace")
     except (FileNotFoundError, OSError):
         return {"ran": False, "status": -1, "output": ""}
-    return {"ran": True, "status": done.returncode, "output": done.stdout}
+    return {"ran": True, "status": done.returncode, "output": done.stdout or ""}
 
 def _measure(fn: Callable[..., L1Result], *args: object) -> L1Result:
     """Run one measure, and turn its refusal to answer into an n/a naming the reason.
@@ -320,6 +333,12 @@ def compute_source_indicators(
     if classify_state_bounds and asked - _RUNTIME_INDICATORS:
         from l1_analyzer import state_bounds
         results["L1.18b"] = state_bounds.classify(repo, lang)
+        # L1.18p, promiscuous state mutation. Gated with the other refinements for the same
+        # reason: a pre-registered run passes False and keeps exactly the registered set, so
+        # an exploratory indicator defined after collection began cannot touch a registered
+        # number. Defined in the amendment of 2026-11-05 and reported beside L1.18.
+        from l1_analyzer import promiscuous
+        results["L1.18p"] = promiscuous.promiscuous_state(repo, lang)
         from l1_analyzer import path_cover
         results["path_cover"] = path_cover.cover_paths(repo, lang)
         # Additive, gated with the other refinements so frozen/pre-registered runs
@@ -408,9 +427,9 @@ def _data_literal_lines(node: Node, containers: frozenset[str], literals: frozen
     """Lines spanned by data tables under `node`. A counted table is not recursed into, so
     nested tables are counted once rather than compounded.
 
-    What counts as a table is `data_tables`, shared with L1.13. It was spelled here too,
-    as "a container spanning twelve lines or more", and on 2026-09-01 I widened the copy in
-    L1.13 and left this one. For half a day the same file was data to one indicator and code
+    What counts as a table is `data_tables`, shared with L1.13 and spelled nowhere else.
+    A second spelling here, such as "a container spanning twelve lines or more", drifts the
+    moment one copy is widened, and then the same file is data to one indicator and code
     to the other, which is the one-fact-two-owners shape this package reports in other
     people's code."""
     from l1_analyzer import data_tables
@@ -449,7 +468,7 @@ def _code_line_count(src: bytes, ext: str) -> int:
     """Lines of a file that are code, not a large data literal. Unknown languages (or
     a parse failure) get no discount and fall back to the raw line count."""
     total = len(src.splitlines())
-    # The empty string used to stand in for both "this extension has no grammar" and a
+    # An empty string would stand in for both "this extension has no grammar" and a
     # grammar key, and `_LITERAL_NODES` was then asked about it.
     lang = god_file_language(ext)
     # The absence is read before the table, not through it. `None` reached `.get` and then
@@ -475,9 +494,9 @@ def _god_file_reason(f: Path, repo: Path, has_packages: bool) -> str | None:
     The scope is the finite-testability meter's, so L1.17 is declared under it in
     scope.SCOPES and a change to that scope names L1.17 among the numbers it moves.
 
-    This function used to read the generated-file marker itself, on the stated
-    grounds that excluding machine output here alone left the other indicators'
-    published numbers undisturbed. It left them wrong instead: every other measure
+    This function does not read the generated-file marker itself. Excluding machine output
+    here alone would leave the other indicators' published numbers undisturbed and
+    therefore wrong: every other measure
     read a parser table or a build stamp as code somebody wrote. _bucket_reason now
     reads the marker for all of them, and this function asks it rather than the file."""
     return _bucket_reason(f, repo, has_packages, PRODUCTION_WITHOUT_CONFORMANCE)
@@ -525,6 +544,44 @@ def _god_files(repo: Path) -> L1Result:
         note += "; " + ", ".join(f"{n} >1k LOC scoped out ({r})" for r, n in sorted(scoped_by_reason.items()))
     return {"value": round(god_pct, 2), "band": band_value, "details": _with_skipped(note, skipped)}
 
+# WHICH JVM BUILD SYSTEM A JAVA ROW IS MEASURED BY, since 2026-11-13.
+#
+# Three repositories in the Paper A panel are built by something `java_trace` cannot start:
+# projectlombok/lombok by Apache Ant, openjdk/jdk by make and jtreg, and
+# JetBrains/intellij-community by JPS and Bazel. Each has a driver of its own and
+# `build_systems.driver_for` is the one place that decides which, so the coverage indicator
+# and the determinism indicator cannot disagree about the same clone in the same run. The
+# C# lane lost a day to that exact disagreement on 2026-11-12 and the fix there was the same
+# shape: one function both indicators call.
+#
+# Every other Java repository reaches `java_trace` exactly as before. `driver_for` returns
+# None unless the tree carries the marker of one of the three build systems, and all three
+# markers require the absence of a Maven or Gradle build, so the 43 Maven and Gradle
+# repositories measured on the day this landed never enter it.
+
+
+def _java_coverage(repo: Path, timeout_seconds: float, override: str | None) -> L1Result:
+    """L1.19 for a Java repository, from whichever build system builds it."""
+    driver = build_systems.driver_for(repo)
+    if driver is None:
+        return java_trace.decision_space_coverage(repo, timeout_seconds,
+                                                  runtime_override=override)
+    return driver["coverage"](repo, timeout_seconds, override)
+
+
+def _java_determinism(repo: Path, timeout_seconds: float, override: str | None) -> L1Result:
+    """L1.20 for a Java repository, from whichever build system builds it.
+
+    The same five runs every language is asked for, and the same `driver_for` the coverage
+    indicator asked, so a repository cannot be an Ant project to one indicator and a Maven
+    project to the other."""
+    driver = build_systems.driver_for(repo)
+    if driver is None:
+        return java_trace.test_determinism(repo, 5, timeout_seconds,
+                                           runtime_override=override)
+    return driver["determinism"](repo, 5, timeout_seconds, override)
+
+
 # The runtime-harness seam. Each entry runs the target repo's OWN suite and returns an
 # L1Result; a language with no entry reports n/a with its reason. To add a language, write a
 # module exposing `decision_space_coverage(repo, timeout, runtime_override)` and
@@ -548,8 +605,8 @@ _COVERAGE_HARNESS = {
         repo, timeout, runtime_override=override),
     "typescript": lambda repo, timeout, override, build_args: js_trace.decision_space_coverage(
         repo, timeout, runtime_override=override),
-    "java": lambda repo, timeout, override, build_args: java_trace.decision_space_coverage(
-        repo, timeout, runtime_override=override),
+    "java": lambda repo, timeout, override, build_args: _java_coverage(
+        repo, timeout, override),
     "csharp": lambda repo, timeout, override, build_args: csharp_trace.decision_space_coverage(
         repo, timeout, runtime_override=override),
     "c": lambda repo, timeout, override, build_args: c_trace.decision_space_coverage(
@@ -567,8 +624,8 @@ _DETERMINISM_HARNESS = {
         repo, 5, timeout, runtime_override=override),
     "typescript": lambda repo, timeout, override: js_trace.test_determinism(
         repo, 5, timeout, runtime_override=override),
-    "java": lambda repo, timeout, override: java_trace.test_determinism(
-        repo, 5, timeout, runtime_override=override),
+    "java": lambda repo, timeout, override: _java_determinism(
+        repo, timeout, override),
     "csharp": lambda repo, timeout, override: csharp_trace.test_determinism(
         repo, 5, timeout, runtime_override=override),
     "c": lambda repo, timeout, override: c_trace.test_determinism(
@@ -596,12 +653,12 @@ def _runtime_coverage(repo: Path, lang: str, timeout_seconds: float,
     Two disclosures, both here rather than in nine harnesses. A figure over part of a
     workspace is a different number from one over all of it, so the scope prints beside the
     figure. And a language whose harness reads no arguments says they were given and not
-    applied: measuring as though nothing had been asked is a reading that quietly narrowed,
-    which is worse than one that refuses.
+    applied, because measuring as though nothing was asked is a reading that quietly
+    narrows, which is worse than one that refuses.
 
-    `harness` is required and has no default. It was `None` meaning the module's own table
-    for about a minute, and this repository's own clause 14 named it: a default absorbs the
-    caller's omission, so a caller that meant the real table cannot be told from one that
+    `harness` is required and has no default. `None` meaning the module's own table is what
+    this repository's own clause 14 names: a default absorbs the caller's omission, so a
+    caller that meant the real table cannot be told from one that
     forgot to say. The place that knows a run is meant to execute somebody's test suite is
     the place that names the harness, which is one level up."""
     run = harness.get(lang)
@@ -640,20 +697,65 @@ def _runtime_determinism(repo: Path, lang: str, timeout_seconds: float, python_e
     # refuse here and each had to return _na instead, which is how the gap was found.
     return _measure(harness, repo, timeout_seconds, python_executable)
 
+def published_l19(static: L1Result, cov: L1Result) -> L1Result:
+    """Which of the two L1.19 readings a row publishes: the coverage share when there is one,
+    and otherwise the static enumeration with the refusal said and no number.
+
+    No I/O, and both readings are handed in, which is why this is a function at all. It was
+    the middle of `_decision_space_l19`, between the call that enumerates a tree and the call
+    that runs somebody's suite, so the only way to exercise the decision was to replace both
+    of those names inside this module from a test. This package has a test that refuses
+    exactly that, with the right reason: something the code reaches for should be handed in,
+    and patching a name is the symptom. It caught the test I wrote for the fix below on
+    2026-11-12.
+    """
+    # A reading is a VALUE, not a band. This asked for a band and so could not tell a harness
+    # that measured nothing from one that measured something and withheld the verdict: when
+    # java_trace began withholding a band over a repository measured in part, apple/pkl's row
+    # went from 73.8 per cent to the static count of 5727 with "coverage not measured:
+    # 16271/22058 decision branches exercised by tests" in its prose. Withholding a band has
+    # to qualify a number, never delete it.
+    if isinstance(cov.get("value"), (int, float)):
+        return cov
+    published: L1Result = {**static}
+    published["details"] += f"; coverage not measured: {cov.get('details', 'unavailable')}"
+    # AND THE COUNT IS NOT A SHARE. The static enumeration's value is a number of decision
+    # points, and this fallback used to publish it in the field a reader takes for the share
+    # a suite exercised: videojs/video.js reported L1.19 as 10242 and react-hook-form as
+    # 1043 on 2026-11-12, both of them counts of decision points dressed as percentages,
+    # both from rows whose own prose said "coverage not measured". run_panel reads this by
+    # one rule it states plainly - a value means a publishable number, and a figure that
+    # means nothing gets no value and a reason instead - and this path was the one place in
+    # nine languages that broke it. The count is not lost: it is the first clause of the
+    # details, in words.
+    #
+    # Only where a share was ATTEMPTED and refused. With execution off there is no share to
+    # report and the enumeration is the product, which is what the website asks for.
+    # The count keeps a field named for what it is, so a reader that wants the enumeration
+    # has somewhere real to read it. `run_panel` publishes it as `l1_19_decision_points`, and
+    # took it from `value` until this fix, which meant it was reading the share's field for a
+    # count: wrong before, and the refusal marker after. One number, one name.
+    counted = published.get("value")
+    if isinstance(counted, (int, float)):
+        published["decision_points"] = counted
+    published["value"] = "n/a"
+    return published
+
+
 def _decision_space_l19(repo: Path, lang: str, exec_tests: bool, timeout_seconds: float,
                         python_executable: str | None, build_args: tuple[str, ...]) -> L1Result:
     """Real coverage when the suite can run; otherwise the static decision-point
-    enumeration with coverage clearly marked not-measured."""
+    enumeration with coverage clearly marked not-measured.
+
+    The two readings are obtained here and the choice between them is `published_l19`'s,
+    which touches nothing and can therefore be asserted on plain values."""
     static = _compute_decision_space(repo, lang)
     if not exec_tests:
         static["details"] += "; coverage not measured (test execution disabled)"
         return static
     cov = _runtime_coverage(repo, lang, timeout_seconds, python_executable, build_args,
                             _COVERAGE_HARNESS)
-    if cov.get("band") != "n/a":
-        return cov
-    static["details"] += f"; coverage not measured: {cov.get('details', 'unavailable')}"
-    return static
+    return published_l19(static, cov)
 
 def _test_determinism_l20(repo: Path, lang: str, exec_tests: bool, timeout_seconds: float,
                           python_executable: str | None) -> L1Result:
@@ -661,188 +763,17 @@ def _test_determinism_l20(repo: Path, lang: str, exec_tests: bool, timeout_secon
         return {"value": "not run", "band": "n/a", "details": "test execution disabled"}
     return _runtime_determinism(repo, lang, timeout_seconds, python_executable)
 
-_COMMENT_TYPE_ESCAPES = ("# type: ignore", "// @ts-ignore", "/* @ts-ignore")
-
-def _annotation_name(node: Node) -> str:
-    """The name an annotation declares, read from the grammar's `name` field.
-
-    The field is followed down as far as it goes, so a scoped annotation
-    (`@java.lang.SuppressWarnings`) reads as `SuppressWarnings`: a scoped_identifier
-    carries its own `name` field holding the final segment. Reading the field beats
-    splitting the node's text, which is the mistake ../../../research/amendments/amendment-2026-08-02-rust-
-    receiver-and-static.md records.
-    """
-    name = node.child_by_field_name("name")
-    while name is not None:
-        node = name
-        name = node.child_by_field_name("name")
-    return node.text.decode("utf8", errors="ignore") if node.text else ""
-
-def _is_a_bare_generic(node: Node, cfg: LangCfg, text: str) -> bool:
-    """Whether this node names a container without saying what it holds.
-
-    `dict` means dict[Any, Any], the least precise mapping Python has. It carries no escape
-    token, so a counter reading tokens scored it clean, while scoring the better
-    `dict[str, Any]` as an escape. An adopter found that by writing out six annotations they
-    already meant and watching our number get worse. An author who watches the number learns
-    to write `dict`, which is worse and which we could not see at all.
-
-    Told apart from `dict[str, str]` by where it sits rather than by reading its text: a
-    parameterised generic hangs under a generic type node and a bare one hangs directly in
-    the type. A `dict()` call and an `isinstance(x, dict)` sit somewhere else again and are
-    not annotations at all."""
-    if text not in cfg["bare_generics"] or node.named_children:
-        return False
-    parent = node.parent
-    return parent is not None and parent.type in cfg["type_position_types"]
-
-
-def _count_type_escapes_in_tree(root: Node, cfg: LangCfg) -> int:
-    """Count type-escape hatches in one parsed tree.
-
-    The whole vocabulary is read from `cfg` here rather than unpacked by each caller.
-    Two callers unpacked it (L1.15 and the pre-commit ratchet in cli.py), so adding a
-    vocabulary was a silent measurement split waiting to happen: the gate would keep
-    counting the old way while the indicator counted the new way.
-
-    A type token (Any, object, dynamic, ...) is matched only on a leaf node whose
-    exact text is one of `escape_tokens`, so it catches real annotations without
-    matching parent nodes (which would double count) or the builtin `any()` call.
-
-    Two refinements keep the count on annotations and suppressions rather than on
-    prose and data, both of which the meter used to charge against itself:
-
-    A leaf inside a string is data, not an annotation. `("Any",)` in a pattern table,
-    an "object" key in a C# message, a "dynamic" label: none of them opt out of a type
-    checker. In a language whose escape token is `object` or `Object`, charging every
-    string that says "object" would swamp the measure.
-
-    That exclusion used to be the whole string rule, and it called its own cost, a
-    stringified forward reference, rare. It is not rare. `cast("dict[str, Any]", ctx)`
-    is the ordinary way to write the one acknowledged escape at a framework seam whose
-    signature forces `dict[str, Any]`, and the exclusion dropped it. So the same code
-    scored 2 unquoted and 1 quoted, and a reader could move the number by adding
-    quotation marks. `type_cast_calls` names, per language, the calls whose first
-    argument IS a type, and a string there is counted like the annotation it is.
-
-    A token in a NON-type position is not an escape however exactly it matches.
-    `from typing import Any` makes a symbol available and types nothing; it was charged
-    one escape, so every statically-typed Python file carried a floor of one and a file
-    that imported the name without using it was charged for the import alone. The same
-    held for `import java.lang.Object`, `import {any}`, and TypeScript's `{any: 1}`,
-    where the token is a field name. `type_escape_nonpositions` names those positions
-    per language.
-
-    The rule is stated as a refusal rather than an allow-list on purpose. Go and C#
-    leave a bare type sitting directly in a declaration with no node to key on, so an
-    allow-list of type positions would silently stop counting them. Naming the places a
-    match is NOT a type keeps the default counted, which is the direction that fails
-    toward reporting an escape rather than hiding one.
-
-    A comment counts only when it BEGINS with a marker, which is what a real suppression
-    looks like. A comment that mentions `# type: ignore` while explaining the rule is
-    documentation. This module's own pattern list is the proof: it described the marker
-    three times and was charged three escapes for saying so.
-
-    A suppression written as an annotation is counted where the grammar puts it. Java's
-    `@SuppressWarnings` is an `annotation` node, so the comment path never saw it and
-    Java's real suppression marker went uncounted. One annotation is one escape however
-    many warnings it names, the same rule `# type: ignore[a, b]` already gets.
-    """
-    escape_tokens = frozenset(cfg["type_escape_patterns"])
-    nonpositions = frozenset(cfg["type_escape_nonpositions"])
-    cast_calls = frozenset(cfg["type_cast_calls"])
-    annotation_nodes = frozenset(cfg["annotation_escape_nodes"])
-    annotation_names = frozenset(cfg["annotation_escape_names"])
-    count = 0
-
-    def in_string(n: Node) -> bool:
-        parent = n.parent
-        while parent is not None:
-            if "string" in parent.type:
-                return True
-            parent = parent.parent
-        return False
-
-    for n in descendants(root, "all"):
-        if not n.children:  # leaf token
-            text = n.text.decode("utf8", errors="ignore") if n.text else ""
-            if text in escape_tokens and not in_string(n) and not _in_non_type_position(n, nonpositions) or _is_a_bare_generic(n, cfg, text) and not in_string(n):
-                count += 1
-        if "comment" in n.type:
-            text = n.text.decode("utf8", errors="ignore") if n.text else ""
-            if any(text.lstrip().startswith(pat) for pat in _COMMENT_TYPE_ESCAPES):
-                count += 1
-        if n.type in annotation_nodes and _annotation_name(n) in annotation_names:
-            count += 1
-
-    for named in _cast_type_strings(root, cast_calls):
-        count += sum(1 for tok in escape_tokens if re.search(rf"\b{re.escape(tok)}\b", named))
-    return count
-
-
-def _in_non_type_position(leaf: Node, nonpositions: frozenset[str]) -> bool:
-    """True when a matching token sits somewhere its language says is not a type: an
-    import or using declaration that names the symbol, or an object key spelled like it.
-
-    Stated as a refusal rather than an allow-list of type positions, because Go and C#
-    put a bare type straight into a declaration with no node to key on. An empty
-    vocabulary refuses nothing, which is the counted direction."""
-    parent = leaf.parent
-    while parent is not None:
-        if parent.type in nonpositions:
-            return True
-        parent = parent.parent
-    return False
-
-
-def _cast_type_strings(root: Node, cast_calls: frozenset[str]) -> list[str]:
-    """The type names written as strings in a cast, which the leaf walk cannot see
-    because it drops everything inside a string.
-
-    `cast("dict[str, Any]", ctx)` names a type. `("Any",)` in a pattern table does not.
-    The call name is what separates them, and each language declares its own in
-    `type_cast_calls`. A language declaring none gets no walk."""
-    if not cast_calls:
-        return []
-    out: list[str] = []
-    for call in _refs_of_type(root, "call"):
-        fn = call.child_by_field_name("function")
-        if fn is None or _node_text(fn) not in cast_calls:
-            continue
-        args = call.child_by_field_name("arguments")
-        first = next((c for c in args.named_children), None) if args is not None else None
-        if first is not None and "string" in first.type:
-            out.append(_node_text(first))
-    return out
-
-
-def _refs_of_type(root: Node, node_type: str) -> list[Node]:
-    """Every node of one type in a tree, in document order."""
-    return [n for n in descendants(root, "all") if n.type == node_type]
-
-
-def _node_text(n: Node) -> str:
-    return n.text.decode("utf8", errors="ignore") if n.text else ""
-
-
-# TypeScript's declaration files, in each module flavour. They describe code that lives
-# somewhere else, often JavaScript with no types at all.
-_DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
-
-
-def type_checked_files(files: list[tuple[Path, bytes]]) -> list[tuple[Path, bytes]]:
-    """The files L1.15 measures: every production file but a TypeScript declaration file.
-
-    The canon's TypeScript escape is "`any` in TypeScript (excluding declaration files)". A
-    declaration's `any` says what somebody else's code accepts, not where this codebase stopped
-    checking, and `wrangler types` alone writes a sixteen-thousand-line one into every
-    Cloudflare Workers project. Out of both halves of the density: counting its lines while
-    ignoring its escapes would dilute the figure with code the definition does not measure.
-
-    One function, read by the indicator and by the gate's ratchet, so the two cannot count by
-    different rules; that is the drift `_count_type_escapes_in_tree` was centralised to stop."""
-    return [(path, src) for path, src in files if not path.name.lower().endswith(_DECLARATION_SUFFIXES)]
+# L1.15's tree walk lives in type_escapes.py; re-exported so existing callers keep
+# importing the names they already use. Imported here, after LANG_CFG, because the
+# indicator below still reads a repository through this module's parser.
+from l1_analyzer.type_escapes import (  # noqa: F401
+    _cast_type_strings,
+    _count_type_escapes_in_tree,
+    _in_non_type_position,
+    _node_text,
+    _refs_of_type,
+    type_checked_files,
+)
 
 
 def _compute_type_escapes(repo: Path, lang: str) -> L1Result:
@@ -850,10 +781,10 @@ def _compute_type_escapes(repo: Path, lang: str) -> L1Result:
 
     There is no minimum denominator, and the absence of one is the rule.
 
-    This read `if total_loc > 1000 else 0.0` until 2026-08-15. Below a thousand
-    production lines it published 0.0 escapes per kLOC and band Healthy however many
-    escape hatches the input actually held: a twenty-line file of nothing but `Any`
-    scored the same clean as a file with none. That is not an empty-set claim, which
+    A floor such as `if total_loc > 1000 else 0.0` publishes 0.0 escapes per kLOC and
+    band Healthy below a thousand production lines, however many escape hatches the input
+    actually holds: a twenty-line file of nothing but `Any` would score the same clean as
+    a file with none. That is not an empty-set claim, which
     would be honest; it is a fabricated number over a non-empty input, written into
     the one field a reader looks at, and it is the worse of the two failures because
     the input was there to be measured and was measured correctly right up to the
@@ -879,7 +810,7 @@ def _compute_type_escapes(repo: Path, lang: str) -> L1Result:
     band cannot tell them apart, which is the L1.8 precedent four hundred lines up.
 
     The denominator is now printed exactly rather than as `~{n}kLOC`. Rounded to
-    whole thousands it read "~0kLOC" for every input the floor used to swallow, so
+    whole thousands it read "~0kLOC" for every input a floor would swallow, so
     the disclosure that exists to let a reader recompute the ratio hid the only term
     that moved. A count and its exact denominator are recomputable at any size.
     """
@@ -949,9 +880,9 @@ def _compute_decision_space(repo: Path, lang: str) -> L1Result:
 def _compute_external_indicators(repo: Path, lang: str) -> Panel:
     """L1.13 near-duplicate code, measured here since 2026-08-19 rather than shelled out.
 
-    It was delegated to jscpd, which was installed on no machine that ever ran this panel,
-    so L1.13 reported n/a on every repository this instrument has measured, both validation
-    controls included. An indicator that has never produced a number is not a lenient
+    Not delegated to jscpd. A tool installed on no machine that runs this panel makes L1.13
+    report n/a on every repository the instrument measures, validation controls included.
+    An indicator that has never produced a number is not a lenient
     indicator: it is a column in a published panel nobody has read, and since n/a is
     excluded from both halves of the slop fraction, the panel measured nineteen things
     while saying twenty.

@@ -24,8 +24,8 @@ Verdicts (repo-level), worst site wins:
   UNREAD  - a spec exists and the scanner got no readable source to run it over
   n/a     - no spec for the language
 
-UNREAD and CLEAN were one verdict until 2026-08-15, and collapsing them was a false pass
-of exactly the shape `state_census.py` closed for the state classifier. Every number this
+UNREAD and CLEAN are kept apart, because collapsing them is a false pass of exactly the
+shape `state_census.py` closed for the state classifier. Every number this
 meter publishes is counted over the sites it RECOGNIZED, so an empty recognition set
 produces zero exposed, zero review, zero candidate - the same triple a genuinely clean
 repository produces - and `clean` is then read off an empty denominator. A repository
@@ -114,9 +114,9 @@ class Finding(TypedDict):
 class SurfaceResult(TypedDict):
     """The scan result. A TypedDict, not dict[str, Any]: the shape is fixed, and the
     tool must not escape its own type discipline to describe itself. `bucketed` carries
-    the scope module's own BucketedPaths rather than the looser dict[str, object] it held
-    until 2026-08-15; the loose spelling was avoiding an import and cost a standing type
-    error on the very line that fills the field.
+    the scope module's own BucketedPaths rather than a looser dict[str, object]. The loose
+    spelling avoids an import and costs a standing type error on the very line that fills
+    the field.
 
     `files_read` and `files_parsed` are the reading's own disclosure and they are published
     on every result, not only the refusals. A limit that surfaces only when it bites is not
@@ -138,9 +138,9 @@ class SurfaceResult(TypedDict):
 def method_receiver(call: Node, spec: LangSpec) -> tuple[str, str] | None:
     """(method, receiver) for a `receiver.method(...)` call, else None.
 
-    One function for every language. It was written twice, once for Rust and once for
-    JavaScript, and the two differed in four words: which node is a call, which is a member
-    access, what the grammar calls the member, and what it calls the object. All four have
+    One function for every language. Written twice, once for Rust and once for JavaScript,
+    the two differ in four words: which node is a call, which is a member access, what the
+    grammar calls the member, and what it calls the object. All four have
     been in the per-language vocabulary since before this module existed, and this module
     hardcoded them, so adding a language meant writing the pair again rather than adding a
     row.

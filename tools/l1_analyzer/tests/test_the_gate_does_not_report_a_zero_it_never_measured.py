@@ -24,6 +24,16 @@ import pytest
 from l1_analyzer import cli
 
 
+def _ratchet(repo) -> int:
+    """The type-escape baseline the pre-commit config runs with."""
+    import re
+
+    config = (repo / ".pre-commit-config.yaml").read_text()
+    found = re.search(r"--max-type-escapes (\d+)", config)
+    assert found, "the gate config no longer names a type-escape baseline"
+    return int(found.group(1))
+
+
 def boundary(fn):
     """Mark this file's one edge, and change nothing about it.
 
@@ -74,10 +84,16 @@ def test_both_unmeasured_arms_of_one_line_answer_the_same_way(no_source, capsys)
 
 def test_a_tree_the_gate_did_read_still_says_so(capsys):
     """The other direction, so the refusal cannot become a way of never passing. This
-    repository has source, the indicator reads it, and the clean line is earned."""
+    repository has source, the indicator reads it, and the clean line is earned.
+
+    The type-escape baseline is read from the config the gate runs with. It was written here
+    as 18, and the gate refuses a baseline looser than reality as well as a count over it,
+    so typing four escapes away made this copy of the number fail on code that had improved.
+    A number pinned in two places is how one of them goes stale, which is the reason the
+    sibling test in test_the_cli_paths_run.py already reads it from the config."""
     from pathlib import Path
 
     here = Path(__file__).resolve().parents[3]
-    assert cli.main([str(here), "--gate", "--max-type-escapes", "18",
+    assert cli.main([str(here), "--gate", "--max-type-escapes", str(_ratchet(here)),
                      "--max-honest-code", "0"]) == 0
     assert "0 production god-files" in capsys.readouterr().out

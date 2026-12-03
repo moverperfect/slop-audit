@@ -14,19 +14,23 @@ a repo with no toolchain yields a refusal and no half-resolved tools.
 import pathlib
 import re
 
-from l1_analyzer import java_trace, js_trace
+from l1_analyzer import java_host, java_trace, js_trace, node_host
 
 _JAVA = pathlib.Path(java_trace.__file__).read_text()
+# The JDK layer was split out of the driver, so the one pin is counted where it is.
+_JAVA_HOST = pathlib.Path(java_host.__file__).read_text()
 _JS = pathlib.Path(js_trace.__file__).read_text()
+# The node layer was split out of the driver, so the one lookup is counted where it is.
+_NODE = pathlib.Path(node_host.__file__).read_text()
 
 
 def test_java_pins_its_jdk_in_one_place():
-    sites = re.findall(r"^    env, prov = _pin_jdk\(", _JAVA, re.MULTILINE)
+    sites = re.findall(r"^    env, prov = _pin_jdk\(", _JAVA_HOST, re.MULTILINE)
     assert len(sites) == 1, f"{len(sites)} JDK resolutions; the two indicators can drift apart"
 
 
 def test_javascript_looks_for_node_in_one_place():
-    sites = re.findall(r'^    if _node\(\) is None:', _JS, re.MULTILINE)
+    sites = re.findall(r'^    if _node\(\) is None:', _NODE, re.MULTILINE)
     assert len(sites) == 1, f"{len(sites)} node lookups; the two indicators can drift apart"
 
 

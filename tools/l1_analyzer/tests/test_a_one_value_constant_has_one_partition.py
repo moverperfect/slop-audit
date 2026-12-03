@@ -52,13 +52,16 @@ def test_a_declared_constant_carries_no_field_a_partition_lacks(tmp_path, lang):
 
 def test_the_two_constant_branches_write_the_same_partition():
     """Read from the source, so the two branches cannot drift apart again. A one-value
-    domain is one fact whichever branch established it."""
+    domain is one fact whichever branch established it.
+
+    `_finding` became `_state_read` on 2026-11-28, when the per-function splits started
+    coming back beside the finding. The function this reads is the same one."""
     import ast
 
     source = (pathlib.Path(__file__).resolve().parents[1]
               / "l1_analyzer" / "state_bounds.py").read_text()
     fn = next(n for n in ast.walk(ast.parse(source))
-              if isinstance(n, ast.FunctionDef) and n.name == "_finding")
+              if isinstance(n, ast.FunctionDef) and n.name == "_state_read")
     written = {ast.unparse(n) for n in ast.walk(fn)
                if isinstance(n, ast.Attribute) and ast.unparse(n).startswith("state_partition.")}
     assert "state_partition.finite" not in written, (

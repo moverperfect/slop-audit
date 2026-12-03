@@ -174,9 +174,9 @@ def test_loading_a_module_reaches_outside(call):
     Loading a module reads a Python file off disk and executes it, which is as much an edge
     as opening a socket.
 
-    It was three until 2026-09-05, and the third was `os.environ.get`. This file argued that
-    the environment is ambient input a caller cannot see, which is true and is not the same
-    claim. The shared document settled it the other way and gives the reason in its
+    `os.environ.get` is not a third. The environment is ambient input a caller cannot see,
+    which is true and is not the same claim. The shared document settles it the other way
+    and gives the reason in its
     sixteenth vector: reading an environment variable reads process state, and process state
     is inside the process. It is on the non-determinism list instead, so the adopter's
     complaint is still answered, by the other route: their declaration is not called false."""

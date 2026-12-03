@@ -58,7 +58,7 @@ def extract_playground_components(source: str, attr_prefix: str) -> dict[str, di
     for i, match in enumerate(matches):
         name = match.group(1)
         # Get the block for this component
-        block_start = match.start() + configs_block[:match.start()].count('')
+        match.start() + configs_block[:match.start()].count('')
         block = _extract_brace_block(configs_block, match.end() - 1)
 
         component = _extract_single_component(name, block, attr_prefix)
@@ -123,7 +123,7 @@ def _extract_render_attrs(block: str, attr_prefix: str) -> list[str]:
         return []
 
     # Get everything from render: to end of its function body
-    render_start = render_match.start()
+    render_match.start()
     # Find the opening { of the arrow function
     brace_pos = block.find('{', render_match.end())
     if brace_pos == -1:

@@ -209,7 +209,7 @@ def _escapes(tmp_path, lang, fname, code):
 
 def test_l1_15_detects_python_any(tmp_path):
     # Two uses. The import names the symbol; it does not opt out of anything, and this
-    # assertion read "3 escapes  # import + param + return" until 2026-08-18.
+    # Not "3 escapes": the import is not an escape.
     res = _escapes(tmp_path, "python", "a.py", "from typing import Any\ndef f(x: Any) -> Any:\n    return x\n")
     assert res["details"].startswith("2 escapes")
 
@@ -648,10 +648,20 @@ def test_l1_15_density_over_a_kloc_is_slop(tmp_path):
 
 
 def test_l1_19_falls_back_to_static_when_no_tests(tmp_path):
+    """A tree with no suite publishes no share, and says what it enumerated instead.
+
+    This asserted `isinstance(res["value"], int)` until 2026-11-12, which is the defect
+    rather than the contract: the value field is the share a suite exercised, run_panel reads
+    any number there as publishable, and the static enumeration's value is a COUNT. So
+    videojs/video.js published 10242 as a percentage and react-hook-form was recorded RAN
+    because 1043.0 is a number. The count now has a field named for what it is.
+    """
     (tmp_path / "m.py").write_text("def f(x):\n    if x:\n        return 1\n    return 0\n")
     res = indicators._decision_space_l19(tmp_path, "python", exec_tests=True, timeout_seconds=60.0, python_executable=None, build_args=())
     assert res["band"] == "n/a" and "coverage not measured" in res["details"]
-    assert isinstance(res["value"], int) and res["value"] >= 1
+    assert res["value"] == "n/a"
+    assert isinstance(res["decision_points"], int) and res["decision_points"] >= 1
+    assert "finite decision points enumerated" in res["details"]
 
 
 # --- pytest_trace edge paths (real execution) -------------------------------

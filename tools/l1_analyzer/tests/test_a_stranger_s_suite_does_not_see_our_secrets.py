@@ -72,12 +72,30 @@ def test_what_was_withheld_can_be_named_without_being_printed():
     assert "PATH" not in names
 
 
+# The only credentials the list may carry, named one by one. Each reaches a service this host
+# runs for the suites to use, each service listens on loopback and holds nothing, and each
+# account is written down in the environment disclosed beside the data: postgres/postgres and
+# root/mysql. A database a project's own tests ask for is in the same class as a JDK, so the
+# suite has to be able to reach it; the point of the list is that it reaches nothing else.
+# Ruled 2026-11-12. Anything not on this line is still a defect.
+THROWAWAY = ("POSTGRES_PASSWORD", "PGPASSWORD", "MYSQL_PASSWORD")
+
+
 def test_nothing_in_the_list_looks_like_a_credential():
     """The list is read by people, and the next person to add a name has to be able to see at
-    a glance that it carries none. A name with SECRET, TOKEN, PASSWORD or KEY in it does not
-    belong, and the two proxy entries that do name a URL are the only near miss."""
+    a glance that it carries none of ours. A name with SECRET, TOKEN, PASSWORD or KEY in it
+    does not belong unless it is one of the three throwaway service accounts named above, and
+    the two proxy entries that do name a URL are the only other near miss."""
     suspicious = sorted(name for name in PASSED_THROUGH
-                        if any(word in name.upper()
-                               for word in ("SECRET", "TOKEN", "PASSWORD", "CREDENTIAL"))
-                        or name.upper().endswith("_KEY"))
+                        if name not in THROWAWAY
+                        and (any(word in name.upper()
+                                 for word in ("SECRET", "TOKEN", "PASSWORD", "CREDENTIAL"))
+                             or name.upper().endswith("_KEY")))
     assert suspicious == [], f"these read as credentials: {suspicious}"
+
+
+def test_the_only_credentials_allowed_are_the_throwaway_service_accounts():
+    """The exception above is a list of three names and not a rule about passwords."""
+    for name in THROWAWAY:
+        assert name in PASSED_THROUGH, name
+    assert len(THROWAWAY) == 3

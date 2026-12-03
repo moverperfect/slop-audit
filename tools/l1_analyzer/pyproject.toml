@@ -26,8 +26,13 @@ dependencies = [
 slop-audit-l1 = "l1_analyzer.cli:run"
 
 [project.optional-dependencies]
+# ruff is pinned to the exact version the pre-commit hook runs, because the two disagreed
+# about what the rules are. Nothing in this repository declares a rule set, so each version
+# enforces its own defaults: on 2026-11-16 the installed 0.14.1 reported 22 findings that
+# 0.16.0 passes, and 0.16.0 reported 26 that 0.14.1 never mentions, so a developer running
+# `uv run ruff check` saw a different gate from the one that refused their commit.
 dev = ["pytest>=8.0", "pytest-bdd>=7.0", "coverage>=7.0", "pytest-randomly>=3.15",
-       "mypy>=1.11", "types-pyyaml>=6.0.12,<6.0.12.20261001"]
+       "mypy>=1.11", "ruff==0.16.0", "types-pyyaml>=6.0.12,<6.0.12.20261001"]
 # The --prove stage generates tests with a model; the static core stays zero-LLM.
 prove = ["anthropic>=0.40"]
 # --prove-coverage runs slop-audit's own coverage-gap proof loop (native locate via

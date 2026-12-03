@@ -24,7 +24,8 @@ def test_a_failed_request_records_the_exception_type_and_message(monkeypatch):
         def __init__(self, **kwargs):
             raise RuntimeError("context window exceeded: 250000 > 200000")
 
-    _sdk = lambda: _Boom
+    def _sdk():
+        return _Boom
     reply = model_call.call("system", "user",  16, _sdk)
     assert reply["text"] is None
     assert reply["reason"] == model_call.CALL_FAILED
@@ -39,7 +40,8 @@ def test_the_cause_is_bounded_so_a_report_stays_readable(monkeypatch):
         def __init__(self, **kwargs):
             raise RuntimeError("x" * 5000)
 
-    _sdk = lambda: _Boom
+    def _sdk():
+        return _Boom
     assert len(model_call.call("s", "u",  16, _sdk)["cause"]) <= model_call.CAUSE_LIMIT
 
 

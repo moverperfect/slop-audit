@@ -24,11 +24,10 @@ under the refusal is true, and a refusal that names the wrong cause sends a read
 the wrong thing.
 """
 
-import shutil
 import subprocess
 
 import pytest
-from l1_analyzer import c_trace, js_trace, pytest_trace
+from l1_analyzer import c_trace, js_supply, js_trace, pytest_trace
 
 # --------------------------------------------------------------------------
 # The installed version nobody could read
@@ -37,7 +36,7 @@ from l1_analyzer import c_trace, js_trace, pytest_trace
 def test_a_version_that_cannot_be_read_is_not_a_version_that_is_fine(tmp_path):
     """The guard read `major is not None and major < 30`, so an unreadable version fell
     through to the measurement. Unknown has to be its own answer."""
-    major, reason = js_trace._installed_major(tmp_path, "jest")
+    major, reason = js_supply.installed_major(tmp_path, tmp_path, "jest")
     assert major is None
     assert reason.strip(), "the absence carried no reason, so the caller cannot state one"
 
@@ -46,33 +45,31 @@ def test_a_version_that_can_be_read_carries_no_reason(tmp_path):
     package = tmp_path / "node_modules" / "jest"
     package.mkdir(parents=True)
     (package / "package.json").write_text('{"version": "29.7.0"}')
-    assert js_trace._installed_major(tmp_path, "jest") == (29, "")
+    assert js_supply.installed_major(tmp_path, tmp_path, "jest") == (29, "")
 
 
 def test_a_malformed_version_is_unknown_rather_than_zero(tmp_path):
     package = tmp_path / "node_modules" / "jest"
     package.mkdir(parents=True)
     (package / "package.json").write_text('{"version": "not-a-version"}')
-    major, reason = js_trace._installed_major(tmp_path, "jest")
+    major, reason = js_supply.installed_major(tmp_path, tmp_path, "jest")
     assert major is None
     assert reason.strip()
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
-def test_determinism_refuses_rather_than_driving_a_jest_it_could_not_identify(tmp_path):
-    """The behaviour the guard was hiding. `jest --seed` needs jest 30, and running it
-    against an unknown version produces a determinism figure nobody can stand behind.
+def test_a_jest_row_says_so_when_the_version_could_not_be_read():
+    """What the guard was hiding, and why this no longer refuses.
 
-    Skipped without node. Both refusals are right and this asks for the one about a version
-    it could not identify; a machine with no node gives the one about node, and asserting
-    either against the other reports the machine as a defect. Found on a clean box on
-    2026-09-06, which is what a clean box is for."""
-    (tmp_path / "package.json").write_text(
-        '{"scripts": {"test": "jest"}, "devDependencies": {"jest": "^29.0.0"}}')
-    (tmp_path / "node_modules").mkdir()
-    result = js_trace.test_determinism(tmp_path, 3, 5.0, runtime_override=None)
-    assert result["band"] == "n/a"
-    assert "version" in result["details"].lower()
+    It refused because `jest --seed` was thought to need jest 30. Measured on jest 26, 27,
+    28, 29 and 30 on 2026-11-11, `--seed` shuffles nothing at any version and `--randomize`
+    exists from 29, so the shuffle now comes from a sequencer this harness supplies and every
+    jest can be driven. The unreadable version still may not be assumed: it decides whether
+    `--randomize` goes on the command line, and the row says which of the two orders was
+    shuffled and why it could not tell."""
+    said = js_trace._shuffled_by("jest", None, "jest's installed package.json could not "
+                                               "be read")
+    assert "files ordered by the sequencer this harness supplied" in said
+    assert "could not be read" in said and "--randomize" in said
 
 
 # --------------------------------------------------------------------------

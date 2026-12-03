@@ -1,7 +1,7 @@
 """Every runtime reading starts a stranger's suite through one function, and on Windows that
 function could not start one.
 
-Three separate faults, all in `pytest_trace._run_untrusted`, and each was enough to lose the
+Three separate faults, all in `harness._run_untrusted`, and each was enough to lose the
 audit rather than one reading of it:
 
   A bare `npx` is not a program Windows can start. npm installs it as `npx.cmd`, and
@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from l1_analyzer.pytest_trace import _run_untrusted
+from l1_analyzer.harness import _run_untrusted
 
 
 def _launcher(directory: Path, name: str) -> None:

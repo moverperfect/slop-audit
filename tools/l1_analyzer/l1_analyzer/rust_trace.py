@@ -31,14 +31,14 @@ from typing import TypedDict
 
 from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import (
-    L1Result,
+from l1_analyzer.harness import (
     _first_line,
     _na,
     _run_untrusted,
     coverage_band,
     determinism_band,
 )
+from l1_analyzer.pytest_trace import L1Result
 
 # "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out"
 _RESULT = re.compile(r"test result:.*?(\d+) passed;\s*(\d+) failed;\s*(\d+) ignored")
@@ -58,9 +58,9 @@ class Entry(TypedDict, total=False):
 class Uncovered(TypedDict):
     """What a coverage run found, or why it found nothing.
 
-    Three fields and every one is read. It was declared as a mapping of names to sets of
-    line numbers, which is what only ONE of the three holds: `measured` is a yes or no and
-    `reason` is a sentence, so two of the three fields disagreed with the declaration above
+    Three fields and every one is read. A mapping of names to sets of line numbers is what
+    only ONE of the three holds: `measured` is a yes or no and `reason` is a sentence, so
+    two of the three fields would disagree with the declaration above
     them at every site that built one.
 
     `files` is absent on the single-module reading and `uncovered_lines` on the whole-repo

@@ -16,14 +16,14 @@ machinery invented to solve a problem the right shape does not have.
 """
 
 import pytest
-from l1_analyzer import csharp_trace, java_trace, pytest_trace
+from l1_analyzer import csharp_trace, harness, java_trace
 
 
 def test_both_languages_tally_through_one_function():
     """Asserted on the rules rather than on the wrappers: each language keeps a thin
     function holding its own words, and both hand the counting to the same place."""
     for module in (csharp_trace, java_trace):
-        assert module.determinism_tally is pytest_trace.determinism_tally
+        assert module.determinism_tally is harness.determinism_tally
 
 
 @pytest.mark.parametrize("module", [csharp_trace, java_trace], ids=["csharp", "java"])

@@ -109,9 +109,9 @@ def _functions(tree: ast.AST) -> list[ast.FunctionDef]:
 def is_declared(node: ast.expr | None) -> bool:
     """Whether a type was declared at all, which is a different question from which one.
 
-    `_annotation` used to answer both and returned the empty string for each, so a type it
-    could not read was indistinguishable from no type. Every parameter typed `ast.AST`,
-    `ast.expr` or `int | None` was reported as an UNDECLARED DOMAIN, which blames the
+    `_annotation` answering both returns the empty string for each, so a type it cannot
+    read is indistinguishable from no type. Every parameter typed `ast.AST`, `ast.expr` or
+    `int | None` then reports as an UNDECLARED DOMAIN, which blames the
     author for a gap in the reader. Two questions, two functions."""
     return node is not None
 
@@ -389,9 +389,9 @@ def _branch_facets(fn: ast.FunctionDef, uncovered: frozenset[int]) -> list[Facet
             continue
         # Four of the five hold a body. A `match` holds cases, and its first statement is
         # the first statement of its first case, so asking it for a body raised on any
-        # function containing one. The comment here used to say a guard would check a shape
-        # that cannot arrive; it was right about four constructs and wrong about the fifth,
-        # which is why it read as settled. Any repository with a `match` in an audited
+        # function containing one. A guard here is not checking a shape that cannot arrive:
+        # that claim holds for four constructs and fails on the fifth, which is what makes it
+        # read as settled. Any repository with a `match` in an audited
         # function lost the whole reading.
         first = node.cases[0].body if isinstance(node, ast.Match) else node.body
         if not first:

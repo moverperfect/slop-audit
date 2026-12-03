@@ -45,10 +45,17 @@ def test_the_coverage_band_holds_at_its_edges(pct, band):
 
 @pytest.mark.parametrize(("passing", "runs", "band"), [
     (5, 5, "Healthy"), (4, 5, "Not Healthy"), (3, 5, "Slop"),
-    (1, 1, "Healthy"), (0, 1, "Not Healthy"),
+    (1, 1, "n/a"), (0, 1, "n/a"), (4, 4, "n/a"), (0, 3, "n/a"),
 ])
 def test_the_determinism_band_holds_at_its_edges(passing, runs, band):
-    """All clean is Healthy, one short is Not Healthy, anything worse is Slop. At one run
-    the "one short" arm is zero clean, which the rule still calls Not Healthy; the callers
-    refuse a zero denominator before reaching here, so no-runs never arrives as 0 of 0."""
+    """Over the five runs the registration published: all clean is Healthy, one short is Not
+    Healthy, anything worse is Slop. Below five there is no band at all, whatever the ratio.
+
+    The four short cases are the rule added on 2026-11-12, and they are here rather than in
+    one language's suite because every language reads this function. A repair pass asks for
+    one run to prove a suite executes, and one clean run of one satisfies "every run passed",
+    so it would have banded Healthy off a fifth of the evidence. A reader comparing a column
+    of bands cannot see how many runs stood behind each one, so the count goes out and the
+    grade does not. The callers still refuse a zero denominator before reaching here, so
+    no-runs never arrives as 0 of 0."""
     assert pytest_trace.determinism_band(passing, runs) == band

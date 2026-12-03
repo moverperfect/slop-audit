@@ -73,7 +73,7 @@ def _branches(fn_body: Node) -> list[PyBranch]:
 
     # An explicit stack, because this walk refuses to enter a nested function rather than
     # reading every node, which is the one thing `ts_nodes.descendants` cannot be asked for.
-    # It recursed until 2026-09-05, and parse-tree depth is set by the function being read.
+    # Iteration rather than recursion: parse-tree depth is set by the function being read.
     # Children go on reversed so branches come back in source order.
     stack = list(reversed(fn_body.named_children))
     while stack:

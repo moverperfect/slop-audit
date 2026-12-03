@@ -29,7 +29,7 @@ import shutil
 import subprocess
 
 import pytest
-from l1_analyzer import js_trace
+from l1_analyzer import js_targets, js_trace
 
 PACKAGE = {
     "name": "fixture",
@@ -123,17 +123,33 @@ def test_determinism_drives_jest_by_its_seed(jest_project):
     seed can be ordered, so here the runner does matter and is named."""
     result = js_trace.test_determinism(jest_project, 3, 900.0, runtime_override=None)
     assert result["value"] == "3/3"
-    assert result["band"] == "Healthy"
+    # No band over three runs, by the rule in `determinism_band`: the bands are
+    # defined over the five runs the registration published, and this fixture asks
+    # for three because three real jest runs are what a test suite can afford.
+    assert result["band"] == "n/a", result["details"]
+    assert "no band: 3 of the published 5 randomized runs" in result["details"]
     assert "jest" in result["details"]
 
 
-def test_node_test_is_named_undrivable_rather_than_scored(tmp_path):
-    """node:test has no shuffle flag in Node 26, so 0/5 would read as a suite that falls
-    over when reordered rather than one that was never reordered. Checked against the real
-    node on this machine rather than taken from the table."""
-    assert "node --test" in js_trace._UNDRIVABLE
-    flags = subprocess.run(["node", "--help"], capture_output=True, text=True, check=False).stdout
-    assert "--test-shuffle" not in flags, (
-        "node grew a shuffle flag, so the undrivable classification is now stale and this "
-        "runner can be measured"
-    )
+def test_node_test_is_shuffled_by_the_flag_node_24_grew(tmp_path):
+    """This test asserted the opposite until 2026-11-11, and the claim was wrong: it looked
+    for `--test-shuffle`, which node has never had, and concluded node's runner cannot be
+    ordered. The flag is `--test-randomize --test-random-seed=N`, measured as a bad option on
+    node 18, 20 and 22, accepted on 24, and shuffling the file order on 26.
+
+    Checked against the real node on this machine rather than taken from a table. A node this
+    old is a refusal that names the version, not a 0/5 about the project."""
+    flags = subprocess.run(["node", "--help"], capture_output=True, text=True,
+                           check=False).stdout
+    running = subprocess.run(["node", "--version"], capture_output=True, text=True,
+                             check=False).stdout.strip()
+    major = int(running.lstrip("v").split(".")[0])
+    assert js_targets.shuffleable(js_targets.NODE_RUNNER)
+    if major >= js_targets.NODE_RANDOMIZE_FROM:
+        assert "--test-randomize" in flags, (
+            f"node {running} is at or past {js_targets.NODE_RANDOMIZE_FROM} and has no "
+            "--test-randomize, so the version gate in js_targets is wrong")
+        assert js_trace._too_old_to_shuffle(running) == ""
+    else:
+        assert "--test-randomize" not in flags
+        assert running in js_trace._too_old_to_shuffle(running)

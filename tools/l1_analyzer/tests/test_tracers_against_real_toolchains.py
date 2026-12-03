@@ -44,7 +44,7 @@ from xml.etree import ElementTree
 import pytest
 from l1_analyzer import c_trace, go_trace, rust_trace
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import _launchable
+from l1_analyzer.harness import _launchable
 
 
 @boundary
@@ -111,7 +111,12 @@ def test_go_coverage_is_measured_and_names_its_runtime(go_project):
 def test_go_determinism_counts_every_shuffled_run(go_project):
     result = go_trace.test_determinism(go_project, 3, 300.0, runtime_override=None)
     assert result["value"] == "3/3"
-    assert result["band"] == "Healthy"
+    # No band over three runs, by the rule in `determinism_band`: the bands are defined over
+    # the five randomized runs the registration published, and this fixture asks for three
+    # because three real toolchain runs are what a test suite can afford. The count goes out
+    # and the grade does not, and the row says which.
+    assert result["band"] == "n/a", result["details"]
+    assert "no band: 3 of the published 5 randomized runs" in result["details"]
     assert "go version" in result["details"]
 
 
@@ -360,6 +365,15 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
     _dotnet(["new", "xunit", "-o", ".", "--no-restore"], cwd=tests)
     (lib / "Class1.cs").unlink(missing_ok=True)
     (tests / "UnitTest1.cs").unlink(missing_ok=True)
+    # The coverlet reference comes out, and that is the point of this fixture now. The xunit
+    # template adds coverlet.collector, so until 2026-11-07 this test passed on a project that
+    # shipped the collector while nine of the twelve real C# repositories do not, and the case
+    # that fails in the field was never exercised here. Stripped, the test proves the harness
+    # supplies the collector itself.
+    project = tests / "tests.csproj"
+    project.write_text("\n".join(
+        line for line in project.read_text().splitlines()
+        if "coverlet.collector" not in line))
     _write(root, {
         "lib/Classify.cs": '''
             namespace Lib;
@@ -469,16 +483,43 @@ def test_dotnet_does_not_retry_a_different_failure(tmp_path):
 
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="dotnet is not on PATH")
 def test_csharp_coverage_is_read_from_a_real_cobertura_report(csharp_project):
-    """The whole path: build, run the suite, drive the data collector, find the report it
-    wrote and read its branch counts. Every one of those steps was proved only through a
-    fake before this."""
+    """The whole path: build, run the suite, drive the data collector this harness supplied,
+    find the report it wrote and read its branch counts. Every one of those steps was proved
+    only through a fake before this.
+
+    The fixture's test project references no coverlet, which is the shape nine of the twelve
+    real C# repositories have. Without the collector supplied from outside, the test platform
+    prints "Unable to find a datacollector" and reports the suite as passed with no coverage
+    at all: a green run and a silent absence."""
     from l1_analyzer import csharp_trace
 
+    assert "coverlet.collector" not in (csharp_project / "tests" / "tests.csproj").read_text()
     result = csharp_trace.decision_space_coverage(csharp_project, 900.0, None)
     assert result["band"] != "n/a", result["details"]
     assert result["value"] == 50.0, result["details"]
     assert "2/4 decision branches" in result["details"]
     assert "dotnet" in result["details"], "the reading does not name the runtime that took it"
+    assert csharp_trace._COVERLET_VERSION in result["details"], \
+        "the reading does not name the collector version that took it"
+
+
+@pytest.mark.skipif(shutil.which("dotnet") is None, reason="the dotnet SDK is not on PATH")
+def test_a_project_that_ships_its_own_coverlet_is_still_measured(csharp_project, tmp_path):
+    """Two collectors of the same friendly name, and the supplied one wins.
+
+    Worth holding, because the Java path had to pass -Djacoco.skip=true for exactly this: a
+    project shipping its own agent put a second one in a JVM that already had ours and killed
+    the test process. C# needs no such flag, and this is what says so."""
+    from l1_analyzer import csharp_trace
+
+    shutil.copytree(csharp_project, tmp_path / "copy")
+    project = tmp_path / "copy" / "tests" / "tests.csproj"
+    project.write_text(project.read_text().replace(
+        "</ItemGroup>",
+        '  <PackageReference Include="coverlet.collector" Version="6.0.4" />\n</ItemGroup>',
+        1))
+    result = csharp_trace.decision_space_coverage(tmp_path / "copy", 900.0, None)
+    assert result["value"] == 50.0, result["details"]
 
 
 @pytest.mark.skipif(shutil.which("dotnet") is None, reason="dotnet is not on PATH")
@@ -489,8 +530,12 @@ def test_csharp_determinism_counts_every_run(csharp_project):
     from l1_analyzer import csharp_trace
 
     result = csharp_trace.test_determinism(csharp_project, 3, 900.0, runtime_override=None)
-    assert result["value"] == "3/3", result["details"]
-    assert result["band"] == "Healthy"
+    assert result["value"] == "3/3"
+    # No band over three runs, by the rule in `determinism_band`: the bands are
+    # defined over the five the registration published, and this fixture asks for three
+    # because three real `dotnet test` runs are what a test suite can afford.
+    assert result["band"] == "n/a", result["details"]
+    assert "no band: 3 of the published 5 randomized runs" in result["details"]
     assert "not seed-controlled" in result["details"]
 
 
@@ -506,25 +551,33 @@ def test_csharp_refuses_a_directory_with_no_project(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# JavaScript: c8 over `node --test`, and the refusal when no runner shuffles
+# JavaScript: c8 over `node --test`, vitest's own provider, and the refusal when no runner
+# shuffles
 #
-# This fixture installs one package, so it reaches the network on a cold cache, like the
-# C# one above. The harness will not install anything itself and says so when node_modules
-# is missing, which is the right refusal and is held below.
+# These fixtures declare no coverage tool, which is the shape the harness now has to measure.
+# The c8 one used to declare c8 itself, so until 2026-11-07 it proved only that the harness
+# can read a summary a project already knew how to produce.
+#
+# The harness supplies the coverage tool and nothing else. It still will not install the
+# project's OWN dependencies, and says so when node_modules is missing, which is the right
+# refusal and is held below.
 # --------------------------------------------------------------------------
 
 @boundary
 @pytest.fixture(scope="module")
 def js_project(tmp_path_factory) -> pathlib.Path:
-    """Three branches, a test that reaches one, and c8 to measure it."""
+    """Three branches, a test that reaches one, and no coverage tool of its own.
+
+    node_modules is created by the install below even though nothing is declared, because the
+    harness refuses a project whose dependencies were never installed and that refusal is a
+    different fact from a project with no coverage tool."""
     root = _write(tmp_path_factory.mktemp("js"), {
         "package.json": '''
             {
               "name": "fixture",
               "version": "1.0.0",
               "type": "module",
-              "scripts": { "test": "node --test" },
-              "devDependencies": { "c8": "^10.1.3" }
+              "scripts": { "test": "node --test" }
             }
         ''',
         "band.js": '''
@@ -544,46 +597,143 @@ def js_project(tmp_path_factory) -> pathlib.Path:
     subprocess.run(_launchable(
         ["npm", "install", "--silent", "--no-audit", "--no-fund"], dict(os.environ)),
                    cwd=root, check=True, capture_output=True)
+    # npm creates no node_modules for a project that declares nothing, and every real
+    # repository that has dependencies has one. The harness's refusal when it is missing is a
+    # separate fact, held by its own test above.
+    (root / "node_modules").mkdir(exist_ok=True)
     return root
 
 
 @pytest.mark.skipif(shutil.which("npm") is None or shutil.which("node") is None,
                     reason="node or npm is not on PATH")
 def test_javascript_coverage_is_read_from_a_real_c8_summary(js_project):
-    """Run the suite under c8, find the summary it wrote, read its branch percentage. Proved
-    only through a fake before this."""
-    from l1_analyzer import js_trace
+    """Supply c8, run the suite under it, find the summary it wrote, read its branch
+    percentage. The project declares no coverage tool, and was refused for that until
+    2026-11-07 with "needs c8 for coverage (npm i -D c8)", which is advice to its maintainers
+    printed in place of a measurement."""
+    from l1_analyzer import js_supply, js_trace
 
+    assert "c8" not in (js_project / "package.json").read_text()
     result = js_trace.decision_space_coverage(js_project, 900.0, runtime_override=None)
     assert result["band"] != "n/a", result["details"]
     assert result["value"] == 50.0, result["details"]
-    assert "c8" in result["details"] and "v" in result["details"]
+    assert f"c8@{js_supply._C8_VERSION} supplied by this harness" in result["details"]
 
 
 @pytest.mark.skipif(shutil.which("npm") is None or shutil.which("node") is None,
                     reason="node or npm is not on PATH")
-def test_javascript_determinism_refuses_a_runner_that_cannot_shuffle(js_project):
-    """The refusal that matters most here. `node --test` runs in one order and offers no way
-    to vary it, so five identical runs would say nothing about determinism and a score over
-    them would be a number nobody earned. It names the runner it found."""
-    from l1_analyzer import js_trace
+def test_a_vitest_project_gets_a_provider_matching_its_own_vitest(tmp_path):
+    """vitest's provider is the one supplied tool that cannot be version-pinned.
+
+    @vitest/coverage-v8 declares one exact vitest version as its peer dependency, so a pinned
+    provider would refuse to load on every project not on that release. The version installed
+    has to be read off the vitest the project itself installed, and the result names it."""
+    from l1_analyzer import js_supply, js_trace
+
+    root = _write(tmp_path, {
+        "package.json": '''
+            {
+              "name": "vfixture",
+              "version": "1.0.0",
+              "type": "module",
+              "scripts": { "test": "vitest run" },
+              "devDependencies": { "vitest": "^3.0.0" }
+            }
+        ''',
+        "band.js": '''
+            export function band(n) {
+              if (n < 0) return "neg";
+              if (n === 0) return "zero";
+              return "pos";
+            }
+        ''',
+        "band.test.js": '''
+            import { expect, test } from "vitest";
+            import { band } from "./band.js";
+            test("positive", () => { expect(band(3)).toBe("pos"); });
+        ''',
+    })
+    subprocess.run(["npm", "install", "--silent", "--no-audit", "--no-fund"],
+                   cwd=root, check=True, capture_output=True)
+    assert not (root / "node_modules" / "@vitest" / "coverage-v8").exists()
+
+    result = js_trace.decision_space_coverage(root, 900.0, runtime_override=None)
+    assert result["band"] != "n/a", result["details"]
+    manifest = root / "node_modules" / "vitest" / "package.json"
+    installed, unknown = js_supply.version_in(manifest.read_text())
+    assert not unknown, unknown
+    assert f"@vitest/coverage-v8@{installed} supplied by this harness" in result["details"]
+
+
+@pytest.mark.skipif(shutil.which("npm") is None or shutil.which("node") is None,
+                    reason="node or npm is not on PATH")
+def test_javascript_determinism_drives_nodes_own_runner_by_its_seed(js_project):
+    """This test asserted a refusal until 2026-11-11, on the claim that node's runner "runs
+    in one order and offers no way to vary it". The claim was wrong. `--test-randomize
+    --test-random-seed=N` is a bad option on node 18, 20 and 22, accepted on 24, and shuffles
+    the file order on 26, and node takes both in NODE_OPTIONS from the same version. So the
+    project's own test command runs, unchanged, with nothing but the order altered.
+
+    A node too old for the flag is still a refusal, and it names the version rather than the
+    project."""
+    from l1_analyzer import js_targets, js_trace
 
     result = js_trace.test_determinism(js_project, 3, 900.0, runtime_override=None)
-    assert result["band"] == "n/a"
-    assert "node --test" in result["details"]
-    assert "shuffle" in result["details"] or "seed" in result["details"]
+    running = subprocess.run(["node", "--version"], capture_output=True, text=True,
+                             check=False).stdout.strip()
+    if int(running.lstrip("v").split(".")[0]) < js_targets.NODE_RANDOMIZE_FROM:
+        assert result["band"] == "n/a"
+        assert "--test-randomize" in result["details"] and running in result["details"]
+        return
+    assert result["value"] == "3/3", result["details"]
+    # No band over three runs. This fixture asked for three because three real node runs are
+    # what a test suite can afford, and the bands are defined over the five the registration
+    # published, so the count goes out and the grade does not. The row has to say that too,
+    # or a reader meets a value with no band and no reason.
+    assert result["band"] == "n/a", result["details"]
+    assert "no band: 3 of the published 5 randomized runs" in result["details"]
+    assert "NODE_OPTIONS" in result["details"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not on PATH")
-def test_javascript_refuses_a_project_whose_dependencies_are_not_installed(tmp_path):
-    """The harness runs a repository's own suite and does not install anything for it. A
-    project with no node_modules is told that, rather than being measured at zero."""
-    from l1_analyzer import js_trace
+def test_javascript_names_a_project_whose_dependencies_are_not_installed(tmp_path):
+    """A project whose declared dependencies are missing is named, not measured at zero.
 
-    (tmp_path / "package.json").write_text('{"name": "x", "scripts": {"test": "node --test"}}')
-    result = js_trace.decision_space_coverage(tmp_path, 120.0, runtime_override=None)
-    assert result["band"] == "n/a"
-    assert "node_modules" in result["details"]
+    Until 2026-11-11 that was the end of it, and twelve panel rows read "dependencies not
+    installed (node_modules missing)" about repositories whose dependencies were installed
+    one directory away or never installed at all, because the panel's driver runs one install
+    at the repository root. The harness now installs what the project declares, from the
+    lockfile the project ships for that purpose, and `js_supply`'s own tests hand it a run
+    and assert which command each lockfile chooses. What is asserted here is the reading that
+    decides: this project declares a dependency, has no node_modules, and is identified as
+    uninstalled rather than measured."""
+    from l1_analyzer import js_supply, js_targets
+
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "scripts": {"test": "node --test"},'
+        ' "devDependencies": {"left-pad": "^1.3.0"}}')
+    assert js_targets.declares_dependencies(tmp_path) is True
+    # The runner goes in beside the directory, because what has to be reachable is the
+    # program that runner is. This project's is node's own, which is a flag on the node
+    # binary rather than a package, so the question for it stays "is anything installed at
+    # all" and the answer here is no.
+    assert "holds the runner it needs" in js_supply.uninstalled(
+        tmp_path, [tmp_path], [js_targets.NODE_RUNNER], ["the root package.json"])
+    # A NODE_MODULES HOLDING SOMETHING DOES NOT ANSWER FOR A RUNNER IT DOES NOT HOLD, which
+    # is the rule this file exists to hold every tracer to. abhigyanpatwari/GitNexus had a
+    # root node_modules installed by `npm ci` and two packages declaring vitest below it, and
+    # the row said vitest was not installed about a project that declares it twice.
+    (tmp_path / "node_modules" / "left-pad").mkdir(parents=True)
+    (tmp_path / "node_modules" / "left-pad" / "package.json").write_text('{"version": "1.3.0"}')
+    assert "holds the runner it needs" in js_supply.uninstalled(
+        tmp_path, [tmp_path], ["vitest"], ["the root package.json"])
+    assert js_supply.uninstalled(
+        tmp_path, [tmp_path], [js_targets.NODE_RUNNER], ["the root package.json"]) == ""
+    # And a project that declares none needs none: `npm ci` there exits 0 and creates
+    # nothing, which is indistinguishable from a failed install unless the manifest is read.
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "scripts": {"test": "node --test"}}')
+    assert js_targets.declares_dependencies(tmp_path) is False
 
 
 # --------------------------------------------------------------------------
@@ -619,6 +769,11 @@ _JAVA_POM = '''
       </dependencies>
       <build><plugins>
         <plugin>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.2.5</version>
+          <configuration><argLine>-Dfixture.flag=OFF</argLine></configuration>
+        </plugin>
+        <plugin>
           <groupId>org.jacoco</groupId>
           <artifactId>jacoco-maven-plugin</artifactId>
           <version>0.8.12</version>
@@ -634,7 +789,17 @@ _JAVA_POM = '''
 
 @pytest.fixture(scope="module")
 def java_project(tmp_path_factory) -> pathlib.Path:
-    """Four branches, a test reaching two, and JaCoCo in the build to count them."""
+    """Four branches and a test reaching two, in a pom built to defeat the harness two ways.
+
+    It writes its own `<argLine>` in the Surefire configuration, which overrides the property
+    `jacoco:prepare-agent` sets, so naming the plugin goals on the command line measures
+    nothing: google/guice does exactly this and was recorded as having no coverage while all
+    its tests passed. It also declares the JaCoCo plugin itself, which attaches a second agent
+    to a JVM that already has ours and kills the test process; this fixture reported 0 of 4
+    branches and exit 1 until `-Djacoco.skip=true` went on the line.
+
+    So the plugin and the argLine stay here on purpose. The harness supplies its own agent
+    through the environment, which no pom can override, and measures this project anyway."""
     return _write(tmp_path_factory.mktemp("java"), {
         "pom.xml": _JAVA_POM,
         "src/main/java/band/Band.java": '''
@@ -663,7 +828,7 @@ def java_project(tmp_path_factory) -> pathlib.Path:
 
 @pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
 def test_java_coverage_is_read_from_a_real_jacoco_report(java_project):
-    """Build, run the suite under the JaCoCo agent, read the BRANCH counters it wrote."""
+    """Build, run the suite under the agent this harness attached, read the BRANCH counters."""
     from l1_analyzer import java_trace
 
     result = java_trace.decision_space_coverage(java_project, 900.0, None)
@@ -671,6 +836,22 @@ def test_java_coverage_is_read_from_a_real_jacoco_report(java_project):
     assert result["value"] == 50.0, result["details"]
     assert "2/4 decision branches" in result["details"]
     assert "openjdk" in result["details"] or "java" in result["details"]
+
+
+@pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
+def test_a_repair_pass_may_ask_for_fewer_java_seeds(java_project, monkeypatch):
+    """One seed when PANEL_SEEDS says one, rather than the registered five.
+
+    This lane ignored PANEL_SEEDS until 2026-11-12, so every repair pass ran five randomized
+    suites while asking for one. The cost of that is why a repository of sixteen builds took
+    four hours. The count still goes out and the band is withheld, which is what stops a cheap
+    pass being read as a measurement."""
+    from l1_analyzer import java_trace
+
+    monkeypatch.setenv("PANEL_SEEDS", "1")
+    result = java_trace.test_determinism(java_project, 5, 900.0, runtime_override=None)
+    assert result["value"] == "1/1", result["details"]
+    assert result["band"] == "n/a", result["details"]
 
 
 @pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
@@ -685,8 +866,79 @@ def test_java_determinism_sees_a_suite_that_ran(java_project):
 
     result = java_trace.test_determinism(java_project, 3, 900.0, runtime_override=None)
     assert result["value"] == "3/3", result["details"]
-    assert result["band"] == "Healthy"
     assert "did not run" not in result["details"]
+    # Three runs, and the published bands are defined over five, so the count goes out and
+    # the band is withheld. `pytest_trace.determinism_band` holds that rule for every
+    # language: one clean run out of one would otherwise band Healthy off a fifth of the
+    # evidence, and a reader comparing a column of bands could not see how many runs stood
+    # behind each.
+    assert result["band"] == "n/a", result["details"]
+
+
+_TWO_PROJECT_FILES = {
+    "pom.xml": _JAVA_POM,
+    "src/main/java/band/Band.java": """
+        package band;
+
+        public final class Band {
+            public static String classify(int n) {
+                if (n < 0) { return "neg"; }
+                if (n == 0) { return "zero"; }
+                return "pos";
+            }
+        }
+    """,
+    "src/test/java/band/BandTest.java": """
+        package band;
+
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        import org.junit.jupiter.api.Test;
+
+        class BandTest {
+            @Test void positive() { assertEquals("pos", Band.classify(3)); }
+        }
+    """,
+}
+
+
+@pytest.fixture(scope="module")
+def two_java_projects(tmp_path_factory) -> pathlib.Path:
+    """A repository that is two separate Maven projects and no build at its root.
+
+    ityouknow/spring-boot-examples is sixteen of these and wuyouzhuguli/SpringAll
+    sixty-four, each with its own pom and no aggregator over them. Both were refused with
+    "no project-level build", which is false about a repository holding dozens, and picking
+    one of them to measure would publish one example's coverage as the repository's."""
+    root = tmp_path_factory.mktemp("java-two")
+    for name in ("one", "two"):
+        _write(root / name, _TWO_PROJECT_FILES)
+    return root
+
+
+@pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
+def test_a_repository_of_two_projects_has_both_their_branches_counted(two_java_projects):
+    """Each project has four branches and reaches two, so the repository has eight and
+    reaches four. The share is the same and the counts are the repository's."""
+    from l1_analyzer import java_trace
+
+    result = java_trace.decision_space_coverage(two_java_projects, 900.0, None)
+    assert result["band"] != "n/a", result["details"]
+    assert result["value"] == 50.0, result["details"]
+    assert "4/8 decision branches" in result["details"], result["details"]
+    assert "2 separate builds" in result["details"], result["details"]
+
+
+@pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
+def test_a_run_over_two_projects_is_one_seed(two_java_projects):
+    """L1.20 counts runs, not suites: a run is clean when every build in the repository
+    passed, and the counts the tally reads are added across them."""
+    from l1_analyzer import java_trace
+
+    result = java_trace.test_determinism(two_java_projects, 2, 900.0, runtime_override=None)
+    assert result["value"] == "2/2", result["details"]
+    assert "did not run" not in result["details"]
+    # Two runs, so no band; see the test above.
+    assert result["band"] == "n/a", result["details"]
 
 
 @pytest.mark.skipif(shutil.which("mvn") is None, reason="Maven (mvn) is not on PATH")
@@ -710,15 +962,65 @@ def test_java_determinism_refuses_a_module_with_no_tests(tmp_path):
     assert "did not run" in result["details"]
 
 
-def test_java_refuses_a_gradle_project(tmp_path):
-    """Named as not yet supported rather than measured at zero. No toolchain needed, so this
-    one runs everywhere and the Maven tests above are what get skipped."""
+@pytest.mark.skipif(shutil.which("gradle") is None, reason="Gradle is not on PATH")
+def test_gradle_coverage_is_measured_through_the_injected_init_script(tmp_path):
+    """A Gradle project that ships no coverage plugin, measured anyway.
+
+    Fifteen of the thirty-seven Java repositories that reported no coverage on 2026-11-05 were
+    refused here for being Gradle, which measured our harness and not their tests. Gradle does
+    not pass JAVA_TOOL_OPTIONS to its test workers, so the agent arrives through its own jacoco
+    plugin, applied from an init script written outside the clone."""
     from l1_analyzer import java_trace
 
-    (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
+    _write(tmp_path, {
+        "settings.gradle": "rootProject.name = 'band'\n",
+        "build.gradle": '''
+            plugins { id 'java' }
+            repositories { mavenCentral() }
+            dependencies {
+                testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+                // Gradle 9 stopped putting the launcher on the test runtime classpath for
+                // you, and without it the test JVM fails to start at all.
+                testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+            }
+            test { useJUnitPlatform() }
+        ''',
+        "src/main/java/band/Band.java": '''
+            package band;
+
+            public final class Band {
+                public static String classify(int n) {
+                    if (n < 0) { return "neg"; }
+                    if (n == 0) { return "zero"; }
+                    return "pos";
+                }
+            }
+        ''',
+        "src/test/java/band/BandTest.java": '''
+            package band;
+
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            import org.junit.jupiter.api.Test;
+
+            class BandTest {
+                @Test void positive() { assertEquals("pos", Band.classify(3)); }
+            }
+        ''',
+    })
+    result = java_trace.decision_space_coverage(tmp_path, 900.0, None)
+    assert result["band"] != "n/a", result["details"]
+    assert result["value"] == 50.0, result["details"]
+
+
+def test_java_refuses_a_directory_with_no_build_file(tmp_path):
+    """Named rather than measured at zero. No toolchain needed, so this one runs everywhere
+    and the Maven and Gradle tests above are what get skipped."""
+    from l1_analyzer import java_trace
+
+    (tmp_path / "src").mkdir()
     result = java_trace.decision_space_coverage(tmp_path, 120.0, None)
     assert result["band"] == "n/a"
-    assert "Gradle" in result["details"]
+    assert "pom.xml" in result["details"] and "build.gradle" in result["details"]
 
 
 # --------------------------------------------------------------------------
@@ -843,15 +1145,94 @@ def test_ruby_determinism_runs_the_suite_once_per_seed(ruby_projects):
 
     result = ruby_trace.test_determinism(ruby_projects["measured"], 3, 900.0, None)
     assert result["value"] == "3/3", result["details"]
-    assert result["band"] == "Healthy"
+    # No band over three runs; see the Go fixture above for the rule.
+    assert result["band"] == "n/a", result["details"]
+    assert "no band: 3 of the published 5 randomized runs" in result["details"]
 
 
 def test_ruby_refuses_a_directory_with_no_suite(tmp_path):
     """No spec directory, no test directory with a Rakefile, nothing to run. Named, rather
-    than measured at zero. No toolchain needed, so this one runs everywhere."""
+    than measured at zero.
+
+    BOTH ANSWERS ARE ASSERTED, because there are two and they are different facts. On a
+    machine carrying Ruby the refusal is about the repository: it ships no suite either
+    runner can find. On a machine without Ruby the refusal is about the machine: "needs Ruby
+    and Bundler (ruby, bundle) in PATH". Keeping them apart is the whole point, and a test
+    that demanded the repository's answer everywhere would fail on a host that honestly gave
+    the other one.
+
+    This docstring claimed "no toolchain needed, so this one runs everywhere" until
+    2026-11-12, and that was false: bigvps carries no Ruby at all, so the test failed there
+    while the tracer was behaving correctly. A sentence describing what the code should do
+    rather than what it does was the most common defect found in this repository that day."""
     from l1_analyzer import ruby_trace
 
     (tmp_path / "Gemfile").write_text('source "https://rubygems.org"\n')
     result = ruby_trace.decision_space_coverage(tmp_path, 120.0, None)
     assert result["band"] == "n/a"
-    assert "Minitest" in result["details"] or "RSpec" in result["details"]
+    said = str(result["details"])
+    if shutil.which("ruby") is None or shutil.which("bundle") is None:
+        assert "ruby" in said and "PATH" in said, said
+        return
+    assert "Minitest" in said or "RSpec" in said, said
+
+
+def _older_jdk_homes() -> dict[str, str]:
+    """The JAVA_<major>_HOME variables this machine's environment carries."""
+    return {name: where for name, where in os.environ.items()
+            if name.startswith("JAVA_") and name.endswith("_HOME")
+            and name != "JAVA_HOME" and pathlib.Path(where, "bin", "java").is_file()}
+
+
+@pytest.mark.skipif(shutil.which("gradle") is None, reason="Gradle is not on PATH")
+@pytest.mark.skipif(not _older_jdk_homes(),
+                    reason="no JAVA_<major>_HOME to step down to; the driver exports them")
+def test_a_gradle_build_is_measured_under_a_jdk_its_own_tool_can_read(tmp_path):
+    """A build whose tool cannot read the JDK it was handed is measured under an older one.
+
+    Proved by hand on bigvps on 2026-11-12 before this test existed. The machine's default
+    java is temurin 26, and the wrapper in this fixture answers "Unsupported class file major
+    version 70" under it and runs no test at all. With JAVA_HOME at 26 and nothing older
+    exported, the row read n/a. With JAVA_21_HOME and JAVA_17_HOME exported, the same fixture
+    reported a band in 59 seconds.
+
+    The step-down is per build, so on a machine whose newest JDK the wrapper accepts this test
+    passes without exercising it. The four unit tests on `_refused_this_jdk`, `_with_jdk` and
+    `_stepped_down` are what pin the decision itself.
+    """
+    _write(tmp_path, {
+        "settings.gradle": "rootProject.name = 'stepped'\n",
+        "build.gradle": '''
+            plugins { id 'java' }
+            repositories { mavenCentral() }
+            dependencies {
+                testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+                testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+            }
+            test { useJUnitPlatform() }
+        ''',
+        "src/main/java/stepped/Stepped.java": '''
+            package stepped;
+
+            public final class Stepped {
+                public static String classify(int n) {
+                    if (n < 0) { return "neg"; }
+                    return "pos";
+                }
+            }
+        ''',
+        "src/test/java/stepped/SteppedTest.java": '''
+            package stepped;
+
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            import org.junit.jupiter.api.Test;
+
+            class SteppedTest {
+                @Test void positive() { assertEquals("pos", Stepped.classify(3)); }
+            }
+        ''',
+    })
+    from l1_analyzer import java_trace
+
+    result = java_trace.decision_space_coverage(tmp_path, 900.0, None)
+    assert result["band"] != "n/a", result["details"]

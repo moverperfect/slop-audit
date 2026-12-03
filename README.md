@@ -3,8 +3,9 @@
 ## About this fork
 
 This is [moverperfect/slop-audit](https://github.com/moverperfect/slop-audit), maintained by
-moverperfect. It is a fork of [openhonest/slop-audit](https://github.com/openhonest/slop-audit) at
-commit `81a4200`. Apart from this section, the README is upstream's, unchanged.
+moverperfect. It is a fork of [openhonest/slop-audit](https://github.com/openhonest/slop-audit),
+started at commit `81a4200` and synced through `e4e4d6b`. Apart from this section, the README is
+upstream's, unchanged.
 
 **Why it exists.** The Python reference analyzer (`tools/l1_analyzer`) gave wrong or missing
 readings on a TypeScript web application audited on Windows. Some readings failed to run at all,
@@ -170,7 +171,7 @@ uv run slop-audit-l1 path/to/repo --honest-code-clauses    # the per-clause pane
 
 ### What each one measures today
 
-Both tools measure all twenty-five indicators, as of 2026-09-23. The table that used to stand here listed which ones the portable binary had not reached yet, and the last of them, L1.14, was ported on that date.
+The two tools measure the same set, so the table below carries no exceptions. The count of Layer 1 indicators is stated once, in the catalog at `spec/03-layer1-indicators.md`, and nothing repeats it here.
 
 | | Portable binary | Python reference |
 |---|---|---|
@@ -304,9 +305,11 @@ Each dimension is a self-contained file in `dimensions/`. An assessor can refere
 
 | File | Contents |
 |---|---|
-| [research/peer-review-strategy.md](research/peer-review-strategy.md) | Publication program, venue selection, framework extension cadence |
-| [research/preregistrations/paper-c-instrument-validation-preregistration.md](research/preregistrations/paper-c-instrument-validation-preregistration.md) | Pre-registration for the independent instrument validation study |
 | [validation/protocol.md](validation/protocol.md) | Validation protocol details |
+| [research/amendments/](research/amendments/) | Every accepted change to a measure definition, dated |
+| [research/candidates/](research/candidates/) | Proposed measures and methods, unapproved until they leave that directory |
+
+The registered studies are not in this repository. The preregistrations, the measurement arms and their data moved to a study repository of their own on 2026-11-30, so that an assessor reproducing a score does not receive the author's answers along with the instrument. Paper A's protocol is public as OSF registration `dbsyg` at <https://osf.io/dbsyg/overview>.
 
 ## Tools
 

@@ -179,10 +179,9 @@ def _live_gaps(gaps: list[CoverageGap], host: frozenset[str]) -> list[CoverageGa
 def pack_gaps(gaps: list[CoverageGap], budget: int) -> list[list[CoverageGap]]:
     """The gaps of one sweep, grouped into the requests that will carry them.
 
-    One gap per request was the shape until 2026-09-06, which is 425 requests for a
-    176-module sweep before a single line is compiled. The compile was batched long before
-    the ask was, and `render_batch`'s docstring says why: N tests, one build. This is the
-    same move one step earlier.
+    One gap per request costs 425 requests for a 176-module sweep before a single line is
+    compiled. Batching the ask is the same move `render_batch` makes for the compile, one
+    step earlier: N tests, one build.
 
     In source order and greedy, which is deliberate on both counts. Order, because a reader
     following the run's progress should see it move through the codebase rather than through
@@ -397,9 +396,8 @@ _MAX_OUTPUT_TOKENS = 64_000
 def propose_many(gaps: list[CoverageGap]) -> list[Answer | None]:
     """First calling test for every gap in one pack, in one request.
 
-    One request per gap was the shape until 2026-09-06: 425 requests for a 176-module sweep,
-    every one of them a round trip taken before any code was compiled. The compile had been
-    batched long before the ask was."""
+    One request per gap costs 425 requests for a 176-module sweep, every one of them a
+    round trip taken before any code is compiled."""
     payload = json.dumps([
         {"index": i, "function_source": gap["function_source"], "signature": _signature(gap),
          "uncovered_branch": f"the `{gap['kind']}` branch at line {gap['line']} is never exercised"}
@@ -710,8 +708,8 @@ def ceiling_detail(attempted: int, located: int, ceiling: int) -> str:
     It speaks only when a bound bit. Saying so on every sweep would train a reader to skip
     the sentence on the one sweep where it matters.
 
-    Two bounds can truncate a sweep and this used to name only the ceiling, so a reader
-    stopped by the per-module cap was sent to raise the wrong number. It reports the gap
+    Two bounds can truncate a sweep, so naming only the ceiling sends a reader stopped by
+    the per-module cap to raise the wrong number. It reports the gap
     between found and tried, and names the ceiling as the bound only when the ceiling is
     what the run ran into."""
     if located <= attempted or ceiling <= 0:

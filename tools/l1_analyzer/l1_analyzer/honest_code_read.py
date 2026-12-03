@@ -679,9 +679,9 @@ def io_calls_in(node: Node, spec: LangSpec, raw: bytes) -> set[str]:
         if receiver is None:
             continue
         # The receiver as written and its last segment, and a module matches on either.
-        # Only the last segment was read until 2026-09-05, which left no way to name
-        # `urllib.request` or `http.client` without also naming every `self.request` and
-        # every `self.client` in every codebase. The full text is the precise entry; the
+        # The last segment alone leaves no way to name `urllib.request` or `http.client`
+        # without also naming every `self.request` and every `self.client` in every
+        # codebase. The full text is the precise entry; the
         # last segment is what a module imported by its own name gives.
         written = node_text(receiver, raw).strip()
         name = written.rsplit(".", 1)[-1]

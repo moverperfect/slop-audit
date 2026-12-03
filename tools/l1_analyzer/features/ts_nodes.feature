@@ -153,6 +153,24 @@ Feature: ts_nodes — the shared parse-tree accessors every analysis module read
     Then it returns the value passed
     But a missing call, a missing argument list or an empty one all yield nothing, since every step passes an absence straight through
 
+  Scenario: c_function_declarator walks a C definition's declarator chain to the function declarator
+    Given a C function definition, whose name and parameters hang off a declarator chain rather than off the definition
+    When c_function_declarator follows that chain through any pointer declarators
+    Then it returns the function_declarator, so every reader agrees which name and parameters belong to one function
+    But it returns nothing when the chain holds no function declarator
+
+  Scenario: function_label reads the declared name of a function node in any of the nine languages
+    Given a function node from one of the nine grammars
+    When function_label reads the name field, and falls back to the C declarator chain where there is none
+    Then it returns the declared name, so no caller has to know which child of a function node carries it
+    But it returns the empty string for a function whose name no route recovers
+
+  Scenario: enclosing_function names the nearest function above one reference
+    Given a reference to a piece of state, anywhere in a parse tree
+    When enclosing_function walks the parent chain upward looking for this language's function types
+    Then it returns the nearest function node holding that reference
+    But it returns nothing for a reference at module or class level, outside every function
+
   Scenario: c_declarator_name names the variable a C declarator binds
     Given a C declarator node, or nothing at all
     When c_declarator_name unwraps init, array and pointer declarators to the identifier

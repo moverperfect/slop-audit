@@ -141,7 +141,7 @@ def test_l20_na_when_no_runner_detected(tmp_path):
 # file the test had written moments earlier.
 
 def test_a_finished_run_yields_the_covered_share():
-    r = ruby_trace._coverage_verdict(38, 40, 0, "ruby 3.3.0", 300.0)
+    r = ruby_trace._coverage_verdict(38, 40, 0, "ruby 3.3.0", 300.0, "", a_test_ran=True)
     assert r["value"] == 95.0 and r["band"] == "Healthy"
     assert "38/40 decision branches exercised by tests" in r["details"]
     assert "suite passed" in r["details"] and "ruby 3.3.0" in r["details"]
@@ -150,7 +150,7 @@ def test_a_finished_run_yields_the_covered_share():
 def test_a_failing_but_valid_suite_is_still_measured():
     # A non-zero exit means the suite ran and some tests failed. The branches they took are
     # real, so this is a measurement, and the exit is named so the reader knows the shape.
-    r = ruby_trace._coverage_verdict(7, 10, 1, "ruby 3.3.0", 300.0)
+    r = ruby_trace._coverage_verdict(7, 10, 1, "ruby 3.3.0", 300.0, "", a_test_ran=True)
     assert r["value"] == 70.0 and r["band"] == "Not Healthy"
     assert "suite exit 1" in r["details"]
 
@@ -164,20 +164,20 @@ def test_a_failing_but_valid_suite_is_still_measured():
     (0, 100, "Slop"),           # a measured zero: branches exist and none were taken
 ])
 def test_the_coverage_bands_are_decided_at_the_exact_edges(covered, total, band):
-    assert ruby_trace._coverage_verdict(covered, total, 0, "ruby 3.3.0", 300.0)["band"] == band
+    assert ruby_trace._coverage_verdict(covered, total, 0, "ruby 3.3.0", 300.0, "", a_test_ran=True)["band"] == band
 
 
 def test_a_timed_out_run_is_named_rather_than_scored():
     # Decided before the counts are read, and the counts a killed run leaves are the same zeroes
     # a suite with no branch data leaves. The reason must name the timeout, not prescribe a
     # change to the helper the suite may already have made.
-    r = ruby_trace._coverage_verdict(0, 0, 124, "ruby 3.3.0", 300.0)
+    r = ruby_trace._coverage_verdict(0, 0, 124, "ruby 3.3.0", 300.0, "", a_test_ran=True)
     assert r["band"] == "n/a" and r["value"] == "n/a"
     assert "timed out" in r["details"] and "enable_coverage" not in r["details"]
 
 
 def test_no_branch_data_is_absent_not_zero_percent():
-    r = ruby_trace._coverage_verdict(0, 0, 0, "ruby 3.3.0", 300.0)
+    r = ruby_trace._coverage_verdict(0, 0, 0, "ruby 3.3.0", 300.0, "", a_test_ran=True)
     assert r["band"] == "n/a" and r["value"] == "n/a"
     assert "enable_coverage :branch" in r["details"] and "ruby 3.3.0" in r["details"]
 

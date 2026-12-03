@@ -98,9 +98,9 @@ def test_silence_is_reported_with_a_file_and_line_for_every_silent_site(tmp_path
     site = silence["sites"][0]
     assert site["file"] == "app.py"
     # Line 7, `openpyxl.persist(self.workbook, path)`, is the reference nobody could
-    # read. This asserted 5, the line the state is BOUND on, until 2026-08-18. Line 5 is
-    # `self.workbook = openpyxl.Workbook()`, which is not the thing that went unread and
-    # tells a reader nothing to act on. The site exists so the reader can open it and
+    # read. Not 5, the line the state is BOUND on. Line 5 is
+    # `self.workbook = openpyxl.Workbook()`, which is not what went unread and tells a
+    # reader nothing to act on. The site exists so the reader can open it and
     # decide whether to model that callee, so it follows the callee.
     assert site["line"] == 7
     assert site["state"] == "self.workbook"
@@ -112,8 +112,8 @@ def test_silence_is_reported_with_a_file_and_line_for_every_silent_site(tmp_path
     # The reason, not only the site. Which of the four it is decides whose move is next, and
     # the card printed the location without it until report.py's renderers were deleted and
     # this assertion moved to the output that ships.
-    # 5 until 2026-08-18, when the site started following the unread reference
-    # rather than the binding. The rendered line is what an adopter opens.
+    # Not 5: the site follows the unread reference rather than the binding, and the
+    # rendered line is what an adopter opens.
     assert "`app.py:7` — `self.workbook` (handed to" in markdown
 
 

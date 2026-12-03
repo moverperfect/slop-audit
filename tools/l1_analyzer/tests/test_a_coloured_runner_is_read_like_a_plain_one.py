@@ -19,8 +19,8 @@ them in a published sentence.
 
 from __future__ import annotations
 
-from l1_analyzer import js_trace
-from l1_analyzer.pytest_trace import _first_line
+from l1_analyzer import js_trace, node_version
+from l1_analyzer.harness import _first_line
 
 _E = "\x1b"
 
@@ -40,10 +40,13 @@ _COLOURED = (
 )
 
 
-def test_a_coloured_fail_line_is_the_one_quoted():
-    assert js_trace._failure_summary(_COLOURED) == (
-        "FAIL   unit  pipelines/scripts/parse-playwright-junit.test.ts > "
-        "a missing or empty report cannot report success: undefined")
+def test_a_coloured_failure_is_quoted_without_its_colour():
+    """Upstream quotes the runner's failing-count summary first. Colour must not hide it
+    or leak into the published line, which is how a Windows vitest run used to quote a
+    passing test whose name mentioned failure."""
+    quoted = js_trace._failure_summary(_COLOURED)
+    assert quoted == "Test Files  1 failed | 124 passed (125)"
+    assert _E not in quoted
 
 
 def test_no_escape_code_reaches_a_published_line():
@@ -52,7 +55,9 @@ def test_no_escape_code_reaches_a_published_line():
     assert _first_line(f"{_E}[31mError: boom{_E}[39m") == "Error: boom"
 
 
-def test_the_runner_is_asked_for_no_colour():
+def test_the_runner_is_asked_for_no_colour(tmp_path):
     """Every run this harness starts carries the request, so a suite prints the same bytes on
     a Windows laptop as in a Linux container."""
-    assert js_trace._RUN_ENVIRONMENT == {"NO_COLOR": "1"}
+    choice: node_version.Choice = {"directory": None, "version": "", "pin": "", "source": "",
+                                   "why": "the project pins no node version"}
+    assert js_trace._run_env(tmp_path, tmp_path, choice)["NO_COLOR"] == "1"

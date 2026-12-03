@@ -15,8 +15,7 @@ whole reading, and `match` is ordinary modern Python.
 
 The comment above the line said a guard there would be a check against a shape that cannot
 arrive. It was right about four constructs and wrong about the fifth, which is why it read as
-settled. Nothing had type-checked this package until 2026-08-29, and the checker named this
-line the first time it ran.
+settled. A type checker names this line on its first run over the package.
 """
 
 import ast

@@ -229,18 +229,16 @@ _SURVEYED = {
 
 @pytest.mark.parametrize("check", sorted(_SURVEYED))
 def test_the_remaining_empty_denominator_claims_are_recorded(check):
-    """These three published a positive property over an empty set until 2026-08-16, and
-    now each refuses. The survey did the job it was written for: it was set to pass on the
-    behaviour of its day so that it would fail the day someone repaired one of them, and
-    all three tripped it at once. The assertions moved here rather than being deleted,
-    which is the protocol the old docstring promised.
+    """Each of these three refuses rather than publishing a positive property over an
+    empty set. A survey of the claims is set to fail the day one of them is repaired, and
+    the assertion then moves here rather than being deleted.
 
-    It was four until 2026-08-15, when L1.15 left the list the same way; its assertion sits
-    in the test below. L1.16 and L1.17 divided by a file count and substituted 0.0 when
-    there was no file, and both now route the division through `incomplete.ratio`, which
-    has no expression that yields a number over an empty denominator. `absolute_paths` read
-    `count == 0` as clean, the same number whether it read a thousand files or none, and it
-    now refuses before counting.
+    L1.15 left the list the same way and its assertion sits in the test below. L1.16 and
+    L1.17 divide by a file count, so both route the division through `incomplete.ratio`,
+    which has no expression that yields a number over an empty denominator. Substituting
+    0.0 when there is no file is the failure that rule removes. `absolute_paths` refuses
+    before counting, because reading `count == 0` as clean gives the same number whether it
+    read a thousand files or none.
 
     `match` pins the measure, not merely the refusal. Three measures raising one exception
     type would otherwise let any one of them stand in for the other two, and the reader who

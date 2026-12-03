@@ -90,7 +90,7 @@ def bound_to(refs: list[Node], key: str, sp: LangSpec) -> list[Node]:
     """The references that actually denote `key`, dropping the three ways a matching name
     does not: it names a package, it names a type, or a nearer parameter binds it.
 
-    Both collection sites go through this. Module state and class state used to collect
+    Both collection sites go through this. Module state and class state must not collect
     references separately, so a filter applied to one silently missed the other."""
     return [n for n in refs
             if not under_import_path(n) and not in_type_position(n)

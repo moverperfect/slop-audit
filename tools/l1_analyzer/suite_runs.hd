@@ -1,0 +1,125 @@
+# Sourced from tools/l1_analyzer/specs/01-test-harness.md and from nothing else. Sections 2, 6
+# and 8 of that document settle everything declared here, and each note says which section
+# carries the sentence it rests on.
+#
+# This module runs one repository's own test suite five times and keeps a record of what
+# happened. It extracts no number from a report file, because section 7's determinations are
+# still owed, and it computes no share, because section 2 puts every published value on the
+# audit's side of the line.
+
+module suite_runs
+
+  layer tooling
+
+  note "runs one repository's own test suite five times in five orders, each from a fresh seed, with no limit on how long a run may take, and keeps everything the five runs produced"
+
+  inputs  = { "file:repo"     : "the repository's checkout, which says which runner it uses and which tests it declares",
+              "process:suite" : "the repository's own test suite, run as a process",
+              "clock"         : "the wall clock, for the time each run started and finished",
+              "random"        : "the source of a fresh seed, one per run" }
+  outputs = { "process:suite" : "the suite the harness starts in the repository's checkout",
+              "file:record"   : "everything the five runs produced, with nothing discarded" }
+
+  # ---- what the world hands us, and what we own ----
+
+  type Repository = { name: str
+                      root: str }
+    note "one repository under measurement: the name it is published under and the directory its checkout sits in. The harness owns both fields, because neither copies a shape a repository decides"
+
+  type Runner = { name: str
+                  randomizes: bool
+                  accepts_order: bool }
+    note "the test runner a repository actually uses, which section 3 settles may be any runner and not only the four the registration names, so the name is an open string and not a vocabulary. The two flags say whether the runner can shuffle for itself and whether it will accept an order handed to it; what fills them for a given runner is owed by section 6, and a runner for which both are false gets no determinism reading at all, which section 6 settles, because the harness can get no random order into such a run by either route"
+
+  set shufflers = { "runner"  : "the runner shuffled the order itself, from the seed it was given",
+                    "harness" : "the runner cannot shuffle, so the harness shuffled the test names and handed the order over" }
+
+  vocabulary ShuffledBy = { shufflers }
+
+  set run_verdicts = { "passed"      : "the suite ran and the runner said it passed",
+                       "failed"      : "the suite ran and the runner said it did not pass",
+                       "never_built" : "the build produced no suite, so there was nothing to run" }
+
+  vocabulary RunVerdict = { run_verdicts }
+
+  type Command = { program: str
+                   arguments: list<str>
+                   shuffled_by: ShuffledBy }
+    note "one run's command line, and which side chose the order that run executes in. Section 6 settles that the harness shuffles for a runner that cannot, which is the one place the harness chooses what runs when, so every command records which side chose"
+
+  type Execution = { exit_status: int
+                     output: str }
+    note "what one finished command gave back: the status it exited with and the whole of its output. Section 8 forbids trimming either, because a value the harness held and did not write down is a defect"
+
+  type RunRecord = { seed: int
+                     command: Command
+                     execution: Execution
+                     verdict: RunVerdict
+                     started: float
+                     finished: float }
+    note "one of the five runs, entire: the seed it drew, the command it ran, the status and output it gave back, which of the three things happened to it, and when it started and finished. Section 8 names the command, the exit status, the whole output and the time of each as things the harness keeps"
+
+  type Record = { repository: Repository
+                  runs: list<RunRecord>
+                  passing: int }
+    note "the five runs of one repository, the repository itself, and how many of those runs passed. It carries no share and no band, because section 2 leaves every published value to the audit, and it says nothing about whose fault a failure was, because section 8 leaves that to a person reading the record later"
+
+  type Fault = { what: str
+                 instead: str }
+    note "what went wrong and what to do instead. A fault here means the five runs could not be attempted at all, as when the repository's runner cannot be read"
+
+  # ---- column 1: what the module asks the world ----
+
+  reader fn declared_runner : (repository: Repository) -> Runner | Fault side_effect reads "file:repo"
+    note "reads which test runner the repository uses, from the repository's own checkout. Section 3 settles that a repository is measured through the runner it actually uses, so this answer decides how every one of the five commands is built. It faults when the checkout names no runner it can recognize"
+
+  reader fn test_names : (repository: Repository) -> list<str> | Fault side_effect reads "file:repo"
+    note "collects the names of the tests the repository's suite declares, which section 6 requires for a runner that cannot shuffle: the harness lists the tests itself, shuffles the list, and hands the runner an order. It faults when the names cannot be collected"
+
+  reader fn fresh_seed : () -> int side_effect reads "random"
+    note "draws one new random seed. Section 6 settles that every run draws a fresh seed, that the record keeps all five, and that the paper publishes them, so no seed is reused and none is fixed in advance"
+
+  reader fn now : () -> float side_effect reads "clock"
+    note "the wall clock, read once before a run starts and once after it finishes, because section 8 keeps the time of everything the harness did"
+
+  # ---- column 3: the pure core ----
+
+  fn shuffled : (names: list<str>, seed: int) -> list<str>
+    note "the same test names in the order that seed produces. The same seed always gives the same order, which is what lets a reader replay the exact five orders a repository was measured in"
+
+  fn command_for : (runner: Runner, names: list<str>, seed: int) -> Command invokes shuffled
+    note "the command line for one run. A runner that randomizes for itself is given the seed and shuffles its own order, and the command records that the runner chose. A runner that cannot randomize is handed the test names shuffled from the seed, and the command records that the harness chose. Section 6 settles both halves"
+
+  fn verdict_of : (runner: Runner, execution: Execution) -> RunVerdict
+    note "which of the three things happened on one run, read from the status the runner exited with and from the output it wrote. It is given both because one exit status can cover two different events: a build that produced no suite and a suite that ran and failed leave the same status behind in several build systems, and ruling slop-audit-dq5 requires those two to be told apart. Section 6 settles that a build which produced no suite is not a failed run, so this card has three answers and not two. Which exit status means which, for a given runner, is a determination section 6 still owes, and no mapping is assumed here"
+
+  fn run_record : (seed: int, command: Command, execution: Execution, verdict: RunVerdict, started: float, finished: float) -> RunRecord
+    note "one finished run gathered into the record of it: the seed it drew, the command it ran, the status and output that came back, which of the three things happened, and the clock readings either side. Section 8 settles that every one of those is kept, so this card is where a run stops being live and becomes evidence"
+
+  fn passing : (runs: list<RunRecord>) -> int
+    note "how many of the five runs carry the verdict passed. A run that never built is not counted as a failure here, and it is not counted as a pass either; it stays in the record as what it was. It returns a count and never a share, because passing runs divided by five is a published value and section 2 leaves published values to the audit"
+
+  fn record_of : (repository: Repository, runs: list<RunRecord>) -> Record invokes passing
+    note "assembles the record of all five runs: the repository it measured, every run entire, and the count of passing runs. The runs come back in the order they ran, first to fifth, because the record is evidence of a sequence and a scrambled list loses which run was which. The record holds its own copy of them, so a later caller cannot reach in and change what was kept. It discards nothing it was given and adds no judgement about why a run failed"
+
+  # ---- column 4: what the module writes ----
+
+  boundary_out fn execute : (repository: Repository, command: Command) -> Execution side_effect reads_writes "process:suite"
+    note "runs one command to completion in the repository's checkout and gives back its exit status and its whole output. Section 6 settles that there is no time limit at all, so this never stops a run for running too long, and a run that needs six hours gets six hours"
+
+  boundary_out fn keep : (record: Record) -> bool side_effect writes "file:record"
+    note "writes the record of the five runs and answers whether the write landed, so a caller that got no record on disk is not told the runs were kept. Section 8 settles that it carries everything the runs produced and throws nothing away, and that it names no culprit, because a verdict written while the run is happening destroys the evidence it came from"
+
+  # ---- column 2: the orchestrator ----
+
+  orchestrator fn five_runs : (repository: Repository) -> Record | Fault invokes declared_runner, test_names, fresh_seed, now, command_for, verdict_of, run_record, record_of, execute, keep
+    note "reads the repository's runner and its test names, refuses when that runner will neither shuffle for itself nor accept an order handed to it, and otherwise for each of five runs draws a fresh seed, builds that run's command, notes the time, runs the command to completion, notes the time again, reads which of the three things happened, and gathers that run into its own record. It keeps every run whatever status that run exited with, assembles the record of all five, and writes it. A fault from the runner or the test names stops the five runs before any command is built, and nothing is written. The refusal for a runner that will take no order is such a fault, and it says that the runner would take no order, because section 6 settles that no determinism figure comes from runs that were not genuinely shuffled"
+
+  # ---- the door ----
+
+  boundary_in fn measure_determinism : (repository: Repository) -> Record | Fault invokes five_runs
+    note "the one way in: a caller asks for one repository's five runs and gets the record of them, or a fault saying the runs could not be attempted. The caller is the panel that measures the corpus one repository at a time"
+
+  chain running = measure_determinism -> five_runs -> keep
+
+  entry "import:l1_analyzer" -> measure_determinism

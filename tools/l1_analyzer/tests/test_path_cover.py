@@ -6,8 +6,9 @@ the attainable number of runs that cover every branch. Pure assertions, no mocks
 
 import itertools
 
+from l1_analyzer import paths
 from l1_analyzer.indicators import _BODY_NODE_TYPES, LANG_CFG, _get_parser
-from l1_analyzer.path_cover import _cfg_match, function_cover, min_path_cover
+from l1_analyzer.path_cover import function_cover, min_path_cover
 
 S, T = "entry", "exit"
 
@@ -107,10 +108,12 @@ def test_repo_cover_non_python_is_na(tmp_path):
 
 # --- match statements: one arm, one edge -----------------------------------
 #
-# _cfg_match is the builder the arm count runs through, and the arm count is what the
+# paths._switch is the builder the arm count runs through, and the arm count is what the
 # path cover turns on: n arms out of one control point are n walks, because no single
 # run can take two of them. The builder is called directly here so the edges it emits
-# are visible, rather than only their flow-network summary.
+# are visible, rather than only their flow-network summary. It moved into `paths` when
+# L1.19 needed the same construction for four languages, and one builder with two callers
+# replaced two copies with nothing checking they agreed.
 
 def _match_statement(src):
     """The first match_statement in the first function of `src`."""
@@ -121,9 +124,10 @@ def _match_statement(src):
 def _built(src, cur="entry", brk=None, cont=None):
     """(returned control point, edges) from building one match statement. Ids come from
     a fresh counter, so merge is 1 and the arms are 2, 3, ... in source order."""
-    edges = []
-    out = _cfg_match(edges, itertools.count(1), _match_statement(src), cur, brk, cont)
-    return out, edges
+    cfg = {"edges": [], "back": [], "branches": {}}
+    out = paths._switch(cfg, itertools.count(1), _match_statement(src), cur, brk, cont,
+                        after=None, vocab=paths.PATH_VOCAB["python"])
+    return out, cfg["edges"]
 
 
 _THREE_ARMS = ("def f(x):\n    match x:\n        case 1:\n            a = 1\n"
@@ -177,7 +181,9 @@ def test_an_arm_that_breaks_uses_the_enclosing_loop_targets():
     loop = next(c for c in body.named_children if c.type == "for_statement")
     stmt = next(c for c in loop.child_by_field_name("body").named_children if c.type == "match_statement")
     edges = []
-    _cfg_match(edges, itertools.count(1), stmt, "entry", brk="after-loop", cont="header")
+    cfg = {"edges": edges, "back": [], "branches": {}}
+    paths._switch(cfg, itertools.count(1), stmt, "entry", brk="after-loop", cont="header",
+                  after=None, vocab=paths.PATH_VOCAB["python"])
     assert (2, "after-loop") in edges
     assert (2, 1) not in edges
 
@@ -200,8 +206,8 @@ def test_more_arms_means_more_walks():
 # `capacity > 0` compared a node to a number, which the type checker reads as comparing a
 # string to an integer and would raise if a node ever were one.
 #
-# Nothing had type-checked this package until 2026-08-29. The algorithm is right, its tests
-# pass, and the declaration above it was false the whole time.
+# The algorithm is right and its tests pass, and neither of those facts makes the
+# declaration above it true. A type checker is what says so.
 # ---------------------------------------------------------------------------
 
 def test_an_edge_says_what_it_holds():

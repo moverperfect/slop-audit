@@ -25,14 +25,14 @@ from pathlib import Path
 
 from l1_analyzer import disclosure, toolchain
 from l1_analyzer.boundary import boundary
-from l1_analyzer.pytest_trace import (
-    L1Result,
+from l1_analyzer.harness import (
     _first_line,
     _na,
     _run_untrusted,
     coverage_band,
     determinism_tally,
 )
+from l1_analyzer.pytest_trace import L1Result
 
 _TOTAL = re.compile(r"total:\s+\(statements\)\s+([\d.]+)%")
 _RAN = ("ok  ", "--- FAIL", "FAIL", "PASS")
@@ -158,6 +158,12 @@ def decision_space_coverage(repo: Path, timeout_seconds: float, runtime_override
                              run.stderr or run.stdout or "", toolchain, timeout_seconds)
 
 
+def _run_summary(output: str) -> str:
+    """What one `go test` run said, read from the end, for the same reason C# reads the end:
+    a runner prints its banner first and its counts last."""
+    return disclosure.tail(output, "")
+
+
 def _ran_tests(output: str) -> bool:
     """True when `go test` actually built and ran a package, false when nothing ran (a build
     error, or a module with no test files) - the difference between a real determinism data
@@ -188,10 +194,15 @@ def _determinism_verdict(outcomes: list[tuple[int, str]], toolchain: str,
         {"unit": "seed",
          "timed_out": "a randomized run timed out",
          "no_runs": "no shuffled-order runs were made; determinism not measured",
-         "describe": f"shuffled-order runs passed cleanly (under {toolchain})"},
+         "describe": f"shuffled-order runs passed cleanly (under {toolchain})",
+         "build_failed": f"the tests all passed and the build did not, under {toolchain}"},
         _ran_tests,
-        _first_line,
+        _run_summary,
         lambda _returncode, _output: f"no test packages built or executed under {toolchain}",
+        # `--- FAIL` heads every failing test go test prints. A package that does not
+        # compile is reported as `FAIL\t<pkg> [build failed]`, which carries no `--- FAIL`,
+        # so a broken build is told from a failing test by the marker rather than the code.
+        lambda output: "--- FAIL" in output,
         timeout_seconds=timeout_seconds,
     )
 

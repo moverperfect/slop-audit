@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from l1_analyzer import indicators, report, state_census, thread_surface
+from l1_analyzer.boundary import boundary
 from l1_analyzer.indicators import detect_primary_language
 from l1_analyzer.scope import PRODUCTION
 
@@ -43,8 +44,8 @@ def _verdict_of(result: object) -> str:
     """A panel entry's verdict, or ABSENT_VERDICT when it carries none.
 
     Not "n/a", which is what thread_surface says for a language it has no scanner for.
-    The two are different facts and shared one string until 2026-08-18, so the gate could
-    not tell them apart and printed the scanner sentence for both.
+    The two are different facts, and one string for both leaves the gate unable to tell
+    them apart, printing the scanner sentence for a repository that simply has no overrides.
 
     The panel is typed `dict[str, L1Result]` and L1Result declares only value, band and
     details, so the richer results stored in it - the surface scan among them - are read
@@ -99,6 +100,35 @@ def _slack(actual: int, baseline: int, label: str, counted: Path) -> list[str]:
              "regression(s) nobody will be told about.")]
 
 
+@boundary
+def _a_different_analyzer_than_the_one_under_audit(repo: Path) -> str | None:
+    """Why this gate run cannot speak for this repository, or None when it can.
+
+    A GATE THAT AUDITS ITSELF HAS TO BE ITSELF. `uv run slop-audit-l1 . --gate` at the root
+    of this repository resolves to whatever `slop-audit-l1` is first on PATH, and on Adam's
+    laptop that is a uv tool installed on 2026-09-12 in `~/.local/bin`. The root project does
+    not depend on the analyzer at all, so nothing imports this tree and nothing says so: the
+    September build read 61 Honest Code findings where this tree reads 16, and told an agent
+    on 2026-11-13 to strip boundary declarations from functions that plainly read the
+    filesystem. The agent spent an hour on findings that belonged to another build.
+
+    The comparison is between two directories and nothing else. When the repository under
+    audit carries this package's own source, the running module has to BE that source. A
+    version string would not do: two builds of the same commit carry the same string, and a
+    dirty tree carries the same string as every other dirty state of it.
+    """
+    carried = (repo / "tools" / "l1_analyzer" / "l1_analyzer").resolve()
+    if not carried.is_dir():
+        return None
+    running = Path(__file__).resolve().parent
+    if running == carried:
+        return None
+    return (f"this gate is auditing {carried.parent.parent.parent} but it is running from "
+            f"{running}, which is a different build of the same package. Re-run it as "
+            f"`uv run --project tools/l1_analyzer slop-audit-l1 . --gate` so the instrument "
+            f"is the tree it is grading.")
+
+
 def _run_gate(repo: Path, lang: str, max_type_escapes: int | None,
               max_thread_exposed: int | None, max_honest_code: int | None) -> int:
     """Dogfood gate for a pre-commit hook: run the source indicators against the repo
@@ -113,11 +143,15 @@ def _run_gate(repo: Path, lang: str, max_type_escapes: int | None,
         must not exceed the baseline. This is not the density band (a moving
         threshold); it is a bright line at the current number, so a new escape fails
         the commit unless the baseline is deliberately raised in the hook config."""
+    wrong_build = _a_different_analyzer_than_the_one_under_audit(repo)
+    if wrong_build is not None:
+        print(f"GATE REFUSED: {wrong_build}")
+        return 2
     results = indicators.compute_source_indicators(
         repo, lang=lang, exec_tests=False, timeout_seconds=5.0, classify_state_bounds=True,
         # Stated rather than defaulted, and None is the honest value: with exec_tests False
         # no suite runs, so there is no interpreter for this call to choose. The signature
-        # used to supply the None itself, which is what let this call site be missed when
+        # supplying the None itself is what lets this call site be missed when
         # every other one was updated.
         python_executable=None, build_args=(), selected=None
     )
@@ -183,9 +217,9 @@ def _run_gate(repo: Path, lang: str, max_type_escapes: int | None,
     # line is reporting, so it says "not measured" rather than "0/N".
     #
     # `thread_surface.measured` is asked, rather than the verdict compared against UNREAD.
-    # That comparison named ONE of the three ways of not reading and let the other two
-    # through: until 2026-08-16 a C repository printed "0/0 thread-safety overrides", and at
-    # a baseline of 4 it failed the commit demanding the baseline be lowered to zero.
+    # That comparison names ONE of the three ways of not reading and lets the other two
+    # through: a C repository prints "0/0 thread-safety overrides", and at a baseline of 4
+    # it fails the commit, demanding the baseline be lowered to zero.
     exposed: int | None = None
     thread_ratchet = ""
     if max_thread_exposed is not None:

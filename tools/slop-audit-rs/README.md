@@ -10,7 +10,9 @@ The Python `l1_analyzer` stays the **canonical** instrument. This crate is a cer
 
 All nine supported languages are linked and driven off one table (`src/lang.rs`, ported from `LANG_CFG`): Python, Rust, C, Java, TypeScript, C#, JavaScript, Ruby, Go.
 
-Every indicator the panel carries is ported and validated equal to the Python reference: L1.1 through L1.20, L1.18b, and the four additive checks (absolute paths, thread surface, path cover, interleaving robustness). Twenty-five of twenty-five, across thirteen pinned repositories in nine languages, and across nine projects of our own whose tests are actually executed.
+Twenty-five of the twenty-six indicators the panel carries are ported and validated equal to the Python reference: L1.1 through L1.20, L1.18b, and the four additive checks (absolute paths, thread surface, path cover, interleaving robustness), across thirteen pinned repositories in nine languages and across nine projects of our own whose tests are actually executed.
+
+**L1.18p is the twenty-sixth and is not ported.** The reference grew it on 2026-11-08 and the port has no such row, so `validate_corpus.py` reports it absent on every repository. It went unseen for three commits because the differ itself crashed on the indicator's code before comparing anything. Both are filed: the missing reader is `slop-audit-npu`, and the reason nobody noticed is `slop-audit-73s`, since no gate runs this differ.
 
 **L1.12, L1.13 and L1.14 changed shape, by decision of 2026-08-13 and done on 2026-08-19.** The Python reference delegated them to vulture, jscpd and gitleaks and reported `n/a` when the tool was absent, which was most of the time and, for L1.13, every time: it returned `n/a` on every repository this methodology had ever measured. Three ecosystems' worth of tooling cannot be asked of an auditor at a client site, so all three are now native on tree-sitter in both tools, and `spec/03-layer1-indicators.md` defines each as an algorithm precisely enough to reimplement rather than deferring to whichever tool happens to be installed.
 

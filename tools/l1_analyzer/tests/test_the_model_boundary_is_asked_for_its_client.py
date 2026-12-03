@@ -64,7 +64,8 @@ def _sdk_raising(exception: Exception):
     return lambda: _Client
 
 
-NO_SDK_INSTALLED = lambda: None
+def NO_SDK_INSTALLED():
+    return None
 
 
 @pytest.fixture(autouse=True)
