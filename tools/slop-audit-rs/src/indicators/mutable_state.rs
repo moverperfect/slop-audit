@@ -628,21 +628,10 @@ fn c_function_declarator<'t>(func: Node<'t>) -> Option<Node<'t>> {
 
 /// The declared name of a function node, in any of the nine languages.
 ///
-/// Eight of them put it on a name field. C does not, and reading that field alone returned
-/// nothing for every C function: harmless while no C function was ever counted, and a silent
-/// contract break the moment one was.
+/// One spelling, shared with the L1.18b composer: `nodes::function_label` is the ts_nodes
+/// original, and two copies of a grammar fact cannot disagree honestly, only drift.
 pub fn function_name(node: Node, src: &[u8]) -> String {
-    if let Some(named) = field(Some(node), "name") {
-        return text(Some(named), src);
-    }
-    let mut inner = c_function_declarator(node).and_then(|d| field(Some(d), "declarator"));
-    while let Some(n) = inner {
-        if n.kind() == "identifier" {
-            return text(Some(n), src);
-        }
-        inner = field(Some(n), "declarator");
-    }
-    String::new()
+    crate::nodes::function_label(node, src)
 }
 
 /// Go names its receiver per method. The first parameter list is the receiver list, and a

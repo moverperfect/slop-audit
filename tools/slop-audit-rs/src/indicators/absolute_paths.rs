@@ -12,6 +12,9 @@ use std::path::Path;
 
 // Same extension set as l1_analyzer.absolute_paths._CODE_EXTS (without the leading dot,
 // as the skeleton's source_files expects).
+/// Findings listed on the Python row; the count beside it is over every match.
+const CAP: usize = 50;
+
 const CODE_EXTS: &[&str] = &[
     "py", "rs", "c", "h", "cpp", "hpp", "js", "jsx", "mjs", "cjs", "ts", "tsx", "java",
     "cs", "rb", "go", "sh",
@@ -183,11 +186,16 @@ pub fn analyze(repo: &Path) -> Indicator {
         }
     }
     let band = if count == 0 { "Healthy" } else { "Slop" };
+    let listed = if count > CAP {
+        format!("; {CAP} of them listed below")
+    } else {
+        String::new()
+    };
     let details = if count == 0 {
         "no hardcoded machine-specific absolute paths".to_string()
     } else {
         format!(
-            "{count} hardcoded machine-specific absolute path(s) across {} file(s)",
+            "{count} hardcoded machine-specific absolute path(s) across {} file(s){listed}",
             files_hit.len()
         )
     };

@@ -41,8 +41,9 @@ const NO_BAND: &str = "not measured";
 /// 16/16 for weeks across a set that silently excluded L1.18, because nothing compared the
 /// key sets themselves.
 ///
-/// Every member is measured here, as of 2026-09-23. The table used to carry a third column
-/// saying which were not, and the column is gone because the answer became "none".
+/// Every member but L1.18p is measured here. The reference grew promiscuous-state on
+/// 2026-11-08; the binary emits the row as "not measured" so absence is a GAP, not a
+/// missing-key DIFF.
 pub const CANONICAL: &[(&str, &str)] = &[
     ("L1.1", "commit-message-quality"),
     ("L1.2", "commit-size"),
@@ -70,6 +71,7 @@ pub const CANONICAL: &[(&str, &str)] = &[
     ("L1.17", "god-files"),
     ("L1.18", "mutable-state"),
     ("L1.18b", "finite-testability"),
+    ("L1.18p", "promiscuous-state"),
     ("L1.19", "decision-space"),
     // Measured since 2026-09-21, when the decision was taken that this binary runs the
     // audited project's own suite. The panel always produces the row: either a reading, or

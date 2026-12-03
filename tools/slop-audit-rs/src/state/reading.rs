@@ -44,6 +44,10 @@ pub struct Finding {
 #[derive(Debug, Clone, Default)]
 pub struct FileRead {
     pub findings: Vec<Finding>,
+    /// Splits each finding imposes on the functions that read it, collected beside the
+    /// findings rather than on them: a finding is one state and a split is one state in
+    /// one function.
+    pub discriminators: Vec<crate::state::partition::Discriminator>,
     pub visited: BTreeSet<Site>,
     pub judged: BTreeSet<Site>,
 }
