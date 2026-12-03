@@ -202,7 +202,7 @@ def where_it_looked(repo: Path, directory: Path) -> str:
         inside = directory.relative_to(repo).as_posix()
     # honest-code-allow: L1.21.8 - a directory outside the checkout has no path relative to it, and the absolute path is then the only honest name for it
     except ValueError:
-        return f"{directory}/node_modules"
+        return f"{directory.as_posix()}/node_modules"
     return f"{inside or '.'}/node_modules"
 
 
@@ -320,7 +320,7 @@ def _install(repo: Path, prefix: Path, package: str, spec: str, run: Run,
     `--prefix` with our own manifest keeps npm out of the project's tree, and
     `--legacy-peer-deps` keeps it out of the package's own peer graph: npm 10.9.9 crashes in
     its peer-set loader on @vitest/coverage-v8 in an empty directory (2026-11-11)."""
-    put = run(["npm", "install", f"--prefix={prefix}", "--no-audit", "--no-fund",
+    put = run(["npm", "install", f"--prefix={prefix.as_posix()}", "--no-audit", "--no-fund",
                "--legacy-peer-deps", spec], timeout_seconds)
     if put.returncode != 0:
         said = disclosure.tail(put.stdout, put.stderr) or "it printed nothing"

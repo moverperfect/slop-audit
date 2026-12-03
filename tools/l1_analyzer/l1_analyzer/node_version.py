@@ -314,7 +314,7 @@ def as_data(choice: Choice) -> dict[str, str | None]:
     reading a missing key and a caller reading a null are the same caller written twice,
     and the second one puts the string "None" on PATH.
     """
-    return {"directory": str(choice["directory"]) if choice["directory"] is not None else None,
+    return {"directory": choice["directory"].as_posix() if choice["directory"] is not None else None,
             "version": choice["version"] or None,
             "pin": choice["pin"] or None,
             "source": choice["source"] or None,

@@ -56,6 +56,20 @@ def _write(root: pathlib.Path, files: dict[str, str]) -> pathlib.Path:
     return root
 
 
+@boundary
+def _npm_install(root: pathlib.Path) -> None:
+    """Install a fixture's npm dependencies, retried: the Windows job has already lost
+    this to `EIDLETIMEOUT` against the registry, which is not a fact about the harness."""
+    command = _launchable(
+        ["npm", "install", "--silent", "--no-audit", "--no-fund"], dict(os.environ))
+    last = subprocess.run(command, cwd=root, capture_output=True)
+    for _ in range(2):
+        if last.returncode == 0:
+            return
+        last = subprocess.run(command, cwd=root, capture_output=True)
+    last.check_returncode()
+
+
 # --------------------------------------------------------------------------
 # Go: `go test -coverprofile` and `go test -shuffle`
 # --------------------------------------------------------------------------
@@ -365,15 +379,7 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
     _dotnet(["new", "xunit", "-o", ".", "--no-restore"], cwd=tests)
     (lib / "Class1.cs").unlink(missing_ok=True)
     (tests / "UnitTest1.cs").unlink(missing_ok=True)
-    # The coverlet reference comes out, and that is the point of this fixture now. The xunit
-    # template adds coverlet.collector, so until 2026-11-07 this test passed on a project that
-    # shipped the collector while nine of the twelve real C# repositories do not, and the case
-    # that fails in the field was never exercised here. Stripped, the test proves the harness
-    # supplies the collector itself.
     project = tests / "tests.csproj"
-    project.write_text("\n".join(
-        line for line in project.read_text().splitlines()
-        if "coverlet.collector" not in line))
     _write(root, {
         "lib/Classify.cs": '''
             namespace Lib;
@@ -401,23 +407,24 @@ def _dotnet_project(root: pathlib.Path) -> pathlib.Path:
         ''',
     })
     _dotnet(["add", "reference", str(lib / "lib.csproj")], cwd=tests)
-    # Named here rather than left to the xunit template: a template that dropped
-    # coverlet.collector made the coverage test fail with the harness's missing-collector
-    # sentence, which sent the reader to the test project rather than to the fixture.
-    # Skip the add when the template already named it: `dotnet add package` with no
-    # version asks nuget.org for latest, which is a second way to fail the fixture
-    # for a collector the project already has.
-    if "coverlet.collector" not in (tests / "tests.csproj").read_text(encoding="utf-8"):
-        _dotnet(["add", "package", "coverlet.collector",
-                 "--source", "https://api.nuget.org/v3/index.json"], cwd=tests)
     # The solution file through `dotnet` rather than written out. A hand-rolled one parsed
     # and then produced no coverage, and the harness reported that as a missing collector,
     # which sent the reader to the test project rather than to the solution.
     _dotnet(["new", "sln", "-n", "fixture"], cwd=root)
     _dotnet(["sln", "add", str(lib / "lib.csproj"), str(tests / "tests.csproj")], cwd=root)
+    # The coverlet reference comes out after every `dotnet` that rewrites the csproj. The
+    # xunit template adds coverlet.collector, and `dotnet add reference` / `sln add` can
+    # put it back; the coverage test proves the harness supplies the collector itself.
+    project.write_text("\n".join(
+        line for line in project.read_text(encoding="utf-8-sig").splitlines()
+        if "coverlet.collector" not in line) + "\n", encoding="utf-8")
     # Restore under the fixture's full environment. The tracer then runs `dotnet test` in
     # the allowlisted child environment, which is not how a cold NuGet cache is filled.
     _dotnet(["restore"], cwd=root)
+    # Restore can rewrite the csproj; the coverage test still needs no coverlet reference.
+    project.write_text("\n".join(
+        line for line in project.read_text(encoding="utf-8-sig").splitlines()
+        if "coverlet.collector" not in line) + "\n", encoding="utf-8")
     return root
 
 
@@ -493,7 +500,8 @@ def test_csharp_coverage_is_read_from_a_real_cobertura_report(csharp_project):
     at all: a green run and a silent absence."""
     from l1_analyzer import csharp_trace
 
-    assert "coverlet.collector" not in (csharp_project / "tests" / "tests.csproj").read_text()
+    assert "coverlet.collector" not in (
+        csharp_project / "tests" / "tests.csproj").read_text(encoding="utf-8-sig")
     result = csharp_trace.decision_space_coverage(csharp_project, 900.0, None)
     assert result["band"] != "n/a", result["details"]
     assert result["value"] == 50.0, result["details"]
@@ -594,9 +602,7 @@ def js_project(tmp_path_factory) -> pathlib.Path:
             test("positive", () => { assert.equal(band(3), "pos"); });
         ''',
     })
-    subprocess.run(_launchable(
-        ["npm", "install", "--silent", "--no-audit", "--no-fund"], dict(os.environ)),
-                   cwd=root, check=True, capture_output=True)
+    _npm_install(root)
     # npm creates no node_modules for a project that declares nothing, and every real
     # repository that has dependencies has one. The harness's refusal when it is missing is a
     # separate fact, held by its own test above.
@@ -653,8 +659,7 @@ def test_a_vitest_project_gets_a_provider_matching_its_own_vitest(tmp_path):
             test("positive", () => { expect(band(3)).toBe("pos"); });
         ''',
     })
-    subprocess.run(["npm", "install", "--silent", "--no-audit", "--no-fund"],
-                   cwd=root, check=True, capture_output=True)
+    _npm_install(root)
     assert not (root / "node_modules" / "@vitest" / "coverage-v8").exists()
 
     result = js_trace.decision_space_coverage(root, 900.0, runtime_override=None)

@@ -190,7 +190,8 @@ def agent_env(build: JavaBuild, agent: Path, data: Path) -> dict[str, str]:
     if not build["how"]["agent_from_environment"]:
         return {}
     # append=true because Surefire forks one JVM per module and all of them write here.
-    return {"JAVA_TOOL_OPTIONS": f"-javaagent:{agent}=destfile={data},append=true"}
+    return {"JAVA_TOOL_OPTIONS":
+            f"-javaagent:{agent.as_posix()}=destfile={data.as_posix()},append=true"}
 
 
 @boundary

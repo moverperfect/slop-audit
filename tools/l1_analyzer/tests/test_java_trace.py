@@ -1044,7 +1044,7 @@ def test_the_init_script_randomizes_only_when_the_command_line_asks(tmp_path):
     on = java_trace._gradle_init(tmp_path / java_suite._PROBE, randomize=True)
     assert "def randomize = false" in off and "def randomize = true" in on
     assert "ClassOrderer$Random" in on and "MethodOrderer$Random" in on
-    assert str(tmp_path / java_suite._PROBE) in off, "the probe path travels in the text"
+    assert (tmp_path / java_suite._PROBE).as_posix() in off, "the probe path travels in the text"
 
 
 def test_android_variant_classes_are_reported_over(tmp_path):
@@ -1056,7 +1056,8 @@ def test_android_variant_classes_are_reported_over(tmp_path):
                  "build/tmp/kotlin-classes/releaseUnitTest",
                  "integration-test/build/classes/java/main"):
         (tmp_path / tail).mkdir(parents=True)
-    found = {str(p.relative_to(tmp_path)) for p in java_build._production_classes(tmp_path, frozenset())}
+    found = {p.relative_to(tmp_path).as_posix()
+             for p in java_build._production_classes(tmp_path, frozenset())}
     assert found == {"build/intermediates/javac/debug/classes",
                      "build/tmp/kotlin-classes/release",
                      "integration-test/build/classes/java/main"}, found
@@ -1077,7 +1078,7 @@ def test_one_android_variant_is_reported_over_and_not_two(tmp_path):
     exec_file.write_bytes(b"recorded")
     measured = java_build._measured_variants([exec_file])
     assert measured == frozenset({"debug"})
-    found = {str(p.relative_to(tmp_path))
+    found = {p.relative_to(tmp_path).as_posix()
              for p in java_build._production_classes(tmp_path, measured)}
     assert found == {"build/intermediates/javac/debug/compileDebugJavaWithJavac/classes",
                      "build/tmp/kotlin-classes/debug"}, found
@@ -1131,7 +1132,8 @@ def test_production_classes_are_found_for_both_builds_and_tests_left_out(tmp_pat
                  "lib/build/classes/java/main", "lib/build/classes/java/test",
                  "lib/build/classes/kotlin/main"):
         (tmp_path / path).mkdir(parents=True)
-    found = {str(p.relative_to(tmp_path)) for p in java_build._production_classes(tmp_path, frozenset())}
+    found = {p.relative_to(tmp_path).as_posix()
+             for p in java_build._production_classes(tmp_path, frozenset())}
     assert found == {"core/target/classes", "lib/build/classes/java/main",
                      "lib/build/classes/kotlin/main"}
 
@@ -1478,7 +1480,7 @@ def test_the_older_jdk_goes_in_front_of_the_path():
     # move together or the build compiles under one JDK and runs under another.
     under = java_trace._with_jdk({"PATH": "/usr/bin", "GRADLE_USER_HOME": "/c"}, "/jvm/17")
     assert under["JAVA_HOME"] == "/jvm/17"
-    assert under["PATH"].startswith("/jvm/17/bin:")
+    assert under["PATH"].startswith(f"/jvm/17/bin{os.pathsep}")
     assert under["GRADLE_USER_HOME"] == "/c"
 
 

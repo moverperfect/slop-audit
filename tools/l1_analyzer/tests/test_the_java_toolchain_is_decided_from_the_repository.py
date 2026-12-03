@@ -20,6 +20,8 @@ refusal that remains is for a project with no build file of either kind.
 # and the build search were read through java_trace while they lived in java_build and
 # java_trace imported them. Driving them through the driver drove nothing, and when the
 # driver stopped importing one of them these seven tests said the attribute was gone.
+import os
+
 from l1_analyzer import java_build
 
 
@@ -105,8 +107,10 @@ def test_a_maven_project_with_maven_on_the_path_is_measurable(tmp_path, monkeypa
     (tmp_path / "pom.xml").write_text("<project/>\n")
     binaries = tmp_path / "bin"
     binaries.mkdir()
-    mvn = binaries / "mvn"
-    mvn.write_text("#!/bin/sh\n")
+    # shutil.which on Windows only finds names PATHEXT lists; an extensionless `mvn` is
+    # invisible there even when it is on PATH.
+    mvn = binaries / ("mvn.cmd" if os.name == "nt" else "mvn")
+    mvn.write_text("@echo off\n" if os.name == "nt" else "#!/bin/sh\n")
     mvn.chmod(0o755)
     monkeypatch.setenv("PATH", str(binaries))
     build = java_build._builds(tmp_path)["builds"][0]

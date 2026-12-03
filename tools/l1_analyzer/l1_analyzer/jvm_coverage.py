@@ -140,7 +140,7 @@ def agent_option(agent: Path, data: Path) -> str:
     `append=true` because a build starts more than one JVM and all of them write here: Ant
     forks a JVM per `<junit>` task, make forks one per compiled tool, and jtreg forks one per
     test agent. Without it the last JVM to exit would truncate every earlier one's data."""
-    return f"-javaagent:{agent}=destfile={data},append=true"
+    return f"-javaagent:{agent.as_posix()}=destfile={data.as_posix()},append=true"
 
 
 @boundary

@@ -165,7 +165,7 @@ def _gradle_init(probe: Path, randomize: bool) -> str:
     asked = "true" if randomize else "false"
     return f"""
 def randomize = {asked}
-def probe = new File('{probe}')
+def probe = new File('{probe.as_posix()}')
 allprojects {{ project ->
   def done = false
   def carry = {{

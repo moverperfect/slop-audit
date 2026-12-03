@@ -76,7 +76,7 @@ def java_program(env: dict[str, str]) -> str:
     because `child_environment` passes JAVA_HOME through to the child and the child therefore
     sees ours when the caller named none."""
     home = env.get("JAVA_HOME") or os.environ.get("JAVA_HOME")
-    return str(Path(home) / "bin" / "java") if home else "java"
+    return (Path(home) / "bin" / "java").as_posix() if home else "java"
 
 
 def jdk_in_use(repo: Path, timeout_seconds: float, env: dict[str, str]) -> str:
