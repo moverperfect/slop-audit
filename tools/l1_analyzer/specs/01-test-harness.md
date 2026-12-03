@@ -2,7 +2,7 @@
 
 ## Status
 
-Every section states what a source settles and cites that source by name. Adam answered thirteen questions on 2026-11-29, one at a time, and section 11 lists all thirteen. Each answer is recorded in the section it governs, with its date. A section whose answer follows from one of those twelve, rather than from a ruling of its own, says that it is derived.
+Every section states what a source settles and cites that source by name. Adam answered thirteen questions on 2026-11-29, one at a time, and a fourteenth on 2026-11-30. Section 11 lists all fourteen. Each answer is recorded in the section it governs, with its date. A section whose answer follows from one of those twelve, rather than from a ruling of its own, says that it is derived.
 
 The harness's present behavior is not evidence of a decision, because the harness was written before this document existed. Reading the harness to close a gap would make this specification a copy of the code, and every declaration, scenario and test generated from it would be a copy of the code too. Four questions were answered by reading the harness, and each one is marked: the single shared cache it inherited, the environment names it forwards, the formulas Homebrew publishes, and the modules that band as well as extract.
 
@@ -13,6 +13,8 @@ Two sources carry authority here, and nothing else does. The first is Paper A's 
 The harness obtains one repository's measurements. It finds the tools a repository needs, installs the repository, runs the repository's own test suite, and reads what that run wrote. It does file management and calling. It decides no published value.
 
 Every record this document names is a TypedDict at runtime. The Honest Code principles require that in place of a class, so a reader of the harness's output and a writer of its code are reading the same shape.
+
+The harness runs on two kinds of machine, and ruling `slop-audit-e7tg` settles that it must. The panel of record runs on a Debian server, and every run is proved first on a Mac against a subset that touches each language, build system and runner once. So a host fact the harness needs is read per operating system, and no module of the harness names one operating system's file. The instrument already meets this and the harness is two cards old, which is the cheapest moment it will ever be. The analyzer measured 397 repositories on macOS between 2026-11-27 and 2026-11-30, and its only reference to a process table sits in the one module written because macOS has none.
 
 **GAPS.** None.
 
@@ -42,7 +44,7 @@ A runner that cannot randomize the order at all is handled in section 6, which A
 
 How the harness learns which runner a repository uses is not settled, and it cannot be settled from this document. The answer is which file a repository declares its runner in, which differs by language and by build system, and reading that out of the 400 repositories is the only way to know. The same holds for listing a repository's tests, which section 6 needs for a runner the harness must shuffle for: each runner lists its own tests its own way.
 
-**GAPS.** How the harness learns which runner a repository uses, and how it lists that repository's tests, are both owed, and both are read from the panel's corpus on bigvps rather than from documentation.
+**GAPS.** How the harness learns which runner a repository uses, and how it lists that repository's tests, are both owed, and both are read from the panel's corpus rather than from documentation. The corpus is cloned on the Mac, so neither waits on bigvps.
 
 ## 4. Toolchain resolution
 
@@ -56,9 +58,15 @@ Homebrew carries one formula per major version it still supports, and no patch v
 
 Three further questions follow from decisions already made, so they are derived here rather than ruled. What a resolution records about itself is section 8's answer: everything it had, discarded nowhere. A toolchain is resolved once per build and not once per repository, because a repository shipping two builds can have each build ask for a different version, and measuring both on one version measures a version one of them never asked for; ruling `slop-audit-qgy2` is the repository that shows this. Where the harness reads the asked-for version follows from that, at the directory each build runs in, and at the repository root only when the root is the build.
 
+Where a version Homebrew installed then sits is settled here as an engineering determination. The harness asks Homebrew for the location instead of reading a path it was taught, because the prefix differs between the Mac and the Debian server while the question does not. A path written into the harness would be a host fact in the source, which ruling `slop-audit-e7tg` forbids.
+
 Which installer stands in for Homebrew is settled per language by the file a repository uses to ask for its version. Five of the nine were read from the tools' own documentation on 2026-11-29. Node asks in `.nvmrc`, and `nvm install` takes a named version. Python asks in `.python-version`, and `pyenv install` takes a named version. Ruby asks in `.ruby-version`, and `rbenv install` takes a named version. Rust asks in `rust-toolchain.toml`, or in `rust-toolchain` on an older repository, and rustup's own override rules honour that file above the machine's default without being told to. C# asks in `global.json`, which carries a whole SDK version such as 10.0.100 and rejects a partial one, and Microsoft's own documentation says the CLI fails when the pinned SDK is absent and no rule lets it roll forward.
 
-**GAPS.** Java and Go are the two of the nine still owed: neither its declaration file nor its installer has been read from documentation. The other two languages the harness serves, C and JavaScript, pin a toolchain the same way as the five above or not at all, and which of those is true for them is owed with Java and Go.
+Java's declaration file was read from the corpus on 2026-11-30, and the answer is that there is no single file. Four Java repositories of the corpus declare their version four different ways: `<java.version>` as a Maven property, `maven.compiler.source` with `maven.compiler.target` beside it, a `<release>` element holding the variable `${java.minversion}`, and Gradle's `targetCompatibility = JavaVersion.VERSION_11`. Two things follow for the harness. A declared value can be a variable rather than a number, so the harness resolves the build file's own properties instead of reading an element and trusting it. And one repository can declare a source level and a target level that differ, so a single number is not what a Java build asks for.
+
+One reading of `global.json` from the corpus corrects section 4's description of it. A repository can ship a `global.json` with no version key at all, which pins nothing, so the harness treats the file's presence and the key's presence as two separate questions.
+
+**GAPS.** Which installer serves Java and Go when Homebrew has dropped the version is owed, and so is Go's declaration file. Java's declaration files are no longer owed and are listed above. The other two languages the harness serves, C and JavaScript, pin a toolchain the same way as the five above or not at all, and which of those is true for them is owed with Go.
 
 ## 5. Install
 
@@ -144,7 +152,11 @@ What the harness does if local disk fills anyway is derived rather than ruled. I
 
 No time bound exists at all, and section 6 carries that decision.
 
-**GAPS.** Which environment variable points each package manager at a given directory is owed. The harness has to set those variables rather than forward whatever the measuring machine's shell already set, and the name differs by tool. They are a fact about the tools and are read from the tools' own documentation rather than from the corpus, so this one is not blocked on bigvps.
+How the harness learns the free space it is required to check is settled here as an engineering determination. The standard library reports the free space of a given path on both machines, so the harness asks the library rather than running the system's own `df`, whose flags and output shape differ between the Mac and the Debian server. A harness that shelled out to `df` would refuse every repository on one of the two machines while reporting a disk problem, which is a limit of ours wearing a repository's name, and ruling `slop-audit-j123` forbids that.
+
+**GAPS.** Which environment variable points each package manager at a given directory is owed. The harness has to set those variables rather than forward whatever the measuring machine's shell already set, and the name differs by tool. They are a fact about the tools and are read from the tools' own documentation rather than from the corpus.
+
+How the harness learns which processes still hold a path is also owed. It has to know before it deletes a measured repository's cache directory, because deleting a directory a process is still writing into loses that write and can archive a half-written tree. The two operating systems answer that question in different ways and neither way is in the standard library, so this is read from each system's own documentation.
 
 ## 10. What the harness never does
 
@@ -154,11 +166,15 @@ Ruling `slop-audit-j123` settles a third, as an incident rather than as a rule: 
 
 A row never states whose limit ended a run. It states what ran, what it exited with, and what it wrote, and section 8 governs that record. Reading a verdict out of the record is a person's work and happens after the run.
 
+The harness never decides whether the machine has room for another measurement. Ruling `slop-audit-o2p8` makes the panel of record serial, so the harness answers for one repository and whatever calls it decides how many run at once. A harness that waited for a load average to fall, or that read how much memory the machine had left, would be scheduling, and scheduling is neither file management nor calling.
+
+Disk is the one resource the harness does refuse on, and section 9 carries that refusal. The difference is not a preference. A loaded machine can run the same measurement an hour later, so waiting is a schedule. A volume with no room cannot hold the measurement at all, so refusing is the answer, and ruling `slop-audit-7n2b` is what refusing prevents. The harness does not hold the number it refuses below, because no ruling sets one, and section 9 records what it saw instead of deciding against a floor it invented.
+
 **GAPS.** None.
 
 ## 11. The gaps, gathered
 
-Adam answered thirteen questions on 2026-11-29, and no decision of his is outstanding. The thirteenth came back to him because a red test found that his eleventh answer did not reach every runner. All thirteen, in the order he gave them:
+Adam answered thirteen questions on 2026-11-29 and a fourteenth on 2026-11-30, and no decision of his is outstanding. The thirteenth came back to him because a red test found that his eleventh answer did not reach every runner. All fourteen, in the order he gave them:
 
 1. All nine languages may publish, and every row says whether its language is one of the registered four or one of the five added after the freeze.
 2. Taking numbers out of a report file is reading, so the harness does it and the audit bands them.
@@ -173,13 +189,16 @@ Adam answered thirteen questions on 2026-11-29, and no decision of his is outsta
 11. A runner that cannot shuffle is handed an order the harness shuffled itself.
 12. Every run draws a fresh seed, and the paper publishes all five.
 13. A runner that will neither shuffle nor accept an order gets no determinism reading, and the row records that the runner would take no order.
+14. The harness runs on macOS as well as on the Debian server, and every run is proved on the Mac before bigvps takes it.
 
-Seven determinations are left and not one of them is a decision Adam owes. They fall into three kinds, by what answers them.
+Two determinations were settled on 2026-11-30 and are recorded in the sections they govern rather than here. Free space is read from the standard library and not from the system's `df`, in section 9. The location of a version Homebrew installed is asked of Homebrew, in section 4.
 
-Two are answered by reading documentation. How Java, Go, C and JavaScript repositories declare a toolchain version, in section 4. Which environment variable points each package manager at a given directory, in section 9.
+Eight determinations are left and not one of them is a decision Adam owes. They fall into three kinds, by what answers them.
+
+Three are answered by reading documentation. Which installer serves Java and Go when Homebrew has dropped the version, and which file a Go repository declares its version in, both in section 4. Which environment variable points each package manager at a given directory, in section 9. How each operating system reports which processes still hold a path, also in section 9.
 
 Two are answered by running each tool and watching what it does. Which test runners will accept an order handed to them, and which exit status means passed, failed and never built for a given runner, both in section 6. Neither is in any documentation that was searched for it.
 
-Three are answered only by reading the panel's own corpus. How the harness learns which runner a repository uses, and how it lists that repository's tests, both in section 3. Which build systems must have an install path, in section 5. Which report formats the harness reads per language and where it looks for each, in section 7. That corpus sits on bigvps, so those three wait until that machine can be read.
+Three are answered only by reading the panel's own corpus. How the harness learns which runner a repository uses, and how it lists that repository's tests, both in section 3. Which build systems must have an install path, in section 5. Which report formats the harness reads per language and where it looks for each, in section 7. These three stopped waiting on bigvps on 2026-11-30: all 400 repositories of the corpus are cloned on the Mac at `/Users/adamw/panel/clones`, and section 4's Java answer above was read from them.
 
 Each of the seven goes into a `.hd` as a question the declaration settles before any feature is written, and `hd-author`'s own discipline still refuses to invent a detail this specification does not state. Where a determination is still owed, the declaration leaves that part of the harness undeclared and the code leaves it unwritten, rather than guessing it.

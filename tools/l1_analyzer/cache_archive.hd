@@ -19,6 +19,7 @@ module cache_archive
 
   inputs  = { "cache:packages" : "the repository's own package cache directory on the measuring machine",
               "file:archive"   : "the compressed copy of that directory, beside it on disk",
+              "file:volume"    : "the volume those two sit on, asked only how much room is left on it",
               "HTTP"           : "the object storage the archives are kept in" }
   outputs = { "cache:packages" : "the directory, written when an archive comes back and removed when one goes away",
               "file:archive"   : "the compressed copy, written by compressing and by downloading",
@@ -74,6 +75,9 @@ module cache_archive
   reader fn cache_on_disk : (directory: CacheDirectory) -> bool side_effect reads "cache:packages"
     note "whether the repository's directory is where it should be. A send that compresses nothing would upload an empty archive and then delete a directory it never read, so this answer is taken before anything is compressed"
 
+  reader fn room_on_volume : (path: str) -> int side_effect reads "file:volume"
+    note "how many bytes are free on the volume that path sits on. Section 9 settles that this is asked of the standard library and never of the system's own df, because df's flags and output shape differ between the Mac and the Debian server, and a harness that shelled out to it would refuse every repository on one of the two machines while reporting a disk problem. This card decides nothing. It carries no floor, because no ruling sets one, and section 10 is explicit that the harness does not invent a number to refuse below. What it answers is recorded beside a failure so that a person reading the record can tell a repository that could not be archived from a volume that had no room for anybody"
+
   reader fn archive_in_storage : (destination: Destination, key: str) -> bool side_effect reads "HTTP"
     note "whether storage already holds an archive under that name. A repository measured for the first time has none, and that answer sends the measurement off with an empty directory rather than with a fault"
 
@@ -96,11 +100,11 @@ module cache_archive
 
   # ---- the orchestrators ----
 
-  orchestrator fn send_away : (repository: Repository, destination: Destination, root: str) -> Stored | Fault invokes directory_for, archive_name_for, cache_on_disk, compress, upload, remove_local, stored_record
-    note "works out where the repository's directory is and what its archive will be called, refuses when the directory is not there, compresses it, sends it to storage, and removes the local copy only once storage has said the archive landed. It answers with the record of all four facts. An upload that does not land leaves the directory alone and comes back as a fault"
+  orchestrator fn send_away : (repository: Repository, destination: Destination, root: str) -> Stored | Fault invokes directory_for, archive_name_for, cache_on_disk, room_on_volume, compress, upload, remove_local, stored_record
+    note "works out where the repository's directory is and what its archive will be called, refuses when the directory is not there, compresses it, sends it to storage, and removes the local copy only once storage has said the archive landed. It answers with the record of all four facts. An upload that does not land leaves the directory alone and comes back as a fault. It reads the room left on the volume before compressing, and a compression that fails comes back with that number in the fault, because an archive is written beside the directory it is made from and a volume with no room for it fails in a way that looks like the repository's fault and is not"
 
-  orchestrator fn bring_back : (repository: Repository, destination: Destination, root: str) -> Restored | Fault invokes directory_for, archive_name_for, archive_in_storage, download, unpack
-    note "works out where the repository's directory belongs and what its archive is called, asks storage whether an archive exists, and answers with an empty directory when none does. When one does, it downloads and unpacks it and answers with the directory and the fact that something came back. A download or an unpack that fails is a fault, because an install run against half an archive would measure a repository nobody can reproduce"
+  orchestrator fn bring_back : (repository: Repository, destination: Destination, root: str) -> Restored | Fault invokes directory_for, archive_name_for, archive_in_storage, room_on_volume, download, unpack
+    note "works out where the repository's directory belongs and what its archive is called, asks storage whether an archive exists, and answers with an empty directory when none does. When one does, it downloads and unpacks it and answers with the directory and the fact that something came back. A download or an unpack that fails is a fault, because an install run against half an archive would measure a repository nobody can reproduce. It reads the room left on the volume first and carries that number into any such fault. It does not predict whether the archive fits, because what a compressed archive unpacks to is not known from its size, and a guess here would refuse a repository that would have fitted"
 
   # ---- the doors ----
 
