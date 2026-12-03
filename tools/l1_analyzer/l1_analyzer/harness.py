@@ -104,10 +104,33 @@ def _end_the_tree(pid: int) -> None:
                    capture_output=True, text=True, timeout=120, check=False)
 
 
+# The exit status that means this harness ended the run at its own bound, and the status a
+# child is handed back as when it exits that same number by itself. 124 is GNU `timeout`'s
+# code and the convention the whole instrument reads; the second is outside the 0 to 255 a
+# process can exit with, so nothing can forge it.
+WE_STOPPED_IT = 124
+CHILD_CHOSE_OUR_CODE = 1124
+
+
 @boundary
 def _run_untrusted(command: list[str], cwd: Path, env: dict[str, str], timeout_seconds: float) -> subprocess.CompletedProcess[str]:
     """Run untrusted test code in a new process group; kill the whole group on
     timeout. Mirrors umbra.process.run_untrusted. Returncode 124 signals timeout.
+
+    124 MEANS THIS HARNESS STOPPED THE RUN, AND NOTHING ELSE MAY CLAIM IT. The whole
+    instrument reads that one integer to decide whether a reading is missing because of a
+    limit of ours, and `jvm_coverage.stopped_by_us` says why that matters: a limit of ours is
+    never an answer about the project. 124 is also what GNU `timeout` exits with, so a
+    project whose own test script wraps anything in `timeout` hands back 124 on its own
+    account, and until 2026-12-02 that was indistinguishable from our clock. angular/angular
+    read "test suite timed out before coverage could be measured. It was allowed 3600s" with
+    a verdict of WE STOPPED IT, over a whole measurement that took 1284 seconds, so no clock
+    of ours had run out. The row moved a finding out of the project's column and into ours.
+
+    A child that exits 124 by itself is therefore handed back as CHILD_CHOSE_OUR_CODE, with
+    its real exit status written into the evidence, because the caller still has to know the
+    run failed and must not be told we stopped it. No reader had to change: a code that is
+    not 124 already means the run ended on its own.
     """
     # WHAT A STRANGER'S SUITE SEES OF THIS MACHINE. This read `{**os.environ, **env}` until
     # 2026-09-25, so every API key in the auditor's shell was one `os.environ` away from the
@@ -132,11 +155,20 @@ def _run_untrusted(command: list[str], cwd: Path, env: dict[str, str], timeout_s
     )
     try:
         stdout, stderr = process.communicate(timeout=timeout_seconds)
+        if process.returncode == WE_STOPPED_IT:
+            # The child chose the one code this harness reserves. Said in the evidence, so the
+            # unfamiliar number in the row is explained by the row itself.
+            return subprocess.CompletedProcess(
+                command, CHILD_CHOSE_OUR_CODE, stdout or "",
+                (stderr or "") + f"\nthe command exited {WE_STOPPED_IT} of its own accord, "
+                f"which is the code this harness reserves for a run it stopped itself; "
+                f"reported as {CHILD_CHOSE_OUR_CODE} so the two cannot be confused")
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     except subprocess.TimeoutExpired:
         _end_the_tree(process.pid)
         stdout, stderr = process.communicate()
-        return subprocess.CompletedProcess(command, 124, stdout or "", (stderr or "") + "\ntimed out")
+        return subprocess.CompletedProcess(command, WE_STOPPED_IT, stdout or "",
+                                           (stderr or "") + "\ntimed out")
 
 
 def _interpreter(python_executable: str | None) -> str:
