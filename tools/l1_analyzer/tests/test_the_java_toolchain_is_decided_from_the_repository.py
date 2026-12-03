@@ -21,6 +21,7 @@ refusal that remains is for a project with no build file of either kind.
 # java_trace imported them. Driving them through the driver drove nothing, and when the
 # driver stopped importing one of them these seven tests said the attribute was gone.
 import os
+import shutil
 
 from l1_analyzer import java_build
 
@@ -114,7 +115,9 @@ def test_a_maven_project_with_maven_on_the_path_is_measurable(tmp_path, monkeypa
     mvn.chmod(0o755)
     monkeypatch.setenv("PATH", str(binaries))
     build = java_build._builds(tmp_path)["builds"][0]
-    assert build["system"] == "maven" and build["command"] == str(mvn)
+    # shutil.which on Windows returns the PATHEXT suffix in the case the registry
+    # stored it (`.CMD`), not the case the file was written (`.cmd`).
+    assert build["system"] == "maven" and build["command"] == shutil.which("mvn")
 
 
 def test_the_build_is_read_from_the_filesystem_once(tmp_path):
