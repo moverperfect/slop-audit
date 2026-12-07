@@ -260,9 +260,8 @@ def test_a_build_at_the_root_is_never_looked_past(tmp_path):
 
 
 def test_a_project_that_ships_with_its_tests_off_says_so(tmp_path):
-    # Passing Maven's three skip properties as false buys a reading from a project whose own
-    # build runs no tests, and costs the reader the ability to see that it does not. Both
-    # facts belong on the row. xuxueli/xxl-job sets maven.test.skip in its root pom.
+    # A project whose own build runs no tests gets this note and no number, since 2026-12-02.
+    # xuxueli/xxl-job sets maven.test.skip in its root pom.
     (tmp_path / "pom.xml").write_text(
         "<project><properties><maven.test.skip>true</maven.test.skip></properties></project>")
     note = java_build._tests_switched_off_note(tmp_path)
@@ -956,21 +955,21 @@ def test_the_maven_command_carries_no_coverage_goal_and_skips_the_projects_own()
     # jacoco.skip went on the line. One agent per JVM, and it is ours.
     build = {"system": "maven", "command": "mvnw", "how": java_build._SYSTEMS["maven"]}
     command = java_trace._test_command(build, pathlib.Path("/holder"), ())
-    assert command == ["mvnw", "-q", "-Djacoco.skip=true", "-fae",
-                       "-Dmaven.test.skip=false", "-DskipTests=false",
-                       "-Dmaven.test.skip.exec=false", "test"]
+    assert command == ["mvnw", "-q", "-Djacoco.skip=true", "-fae", "test"]
     assert not any("jacoco-maven-plugin" in part for part in command)
 
 
-def test_a_build_that_switched_its_own_tests_off_is_told_to_run_them():
-    # xuxueli/xxl-job sets <maven.test.skip>true</maven.test.skip> in its own pom properties.
-    # Measured on 2026-11-11: a plain `mvn test` there exits 0, compiles 161 classes, runs no
-    # test and writes no report, and the harness reported "the suite ran no tests" about a
-    # project that ships 23 test classes. A user property on the command line beats a pom
-    # property, so the suite runs; it does not make anything pass, and the one failing test
-    # xxl-job then has is published.
+def test_a_build_that_switched_its_own_tests_off_is_left_switched_off():
+    # Adam ruled on 2026-11-14 that the panel never overrides a project's own test skip, and
+    # these three user properties were how it did. xuxueli/xxl-job sets
+    # <maven.test.skip>true</maven.test.skip> in its own pom properties, and the override took
+    # its row from no number to 2 tests with 1 failing. Sa-Token writes the skip the same way
+    # and we published 92.9 per cent off the back of it, while elunez/eladmin writes it inside
+    # Surefire's own configuration where no command line reaches and we published a refusal.
+    # The difference between those two rows was ours. A row now carries the note and no number.
     for flag in ("-Dmaven.test.skip=false", "-DskipTests=false", "-Dmaven.test.skip.exec=false"):
-        assert flag in java_build._SYSTEMS["maven"]["arguments"]
+        assert flag not in java_build._SYSTEMS["maven"]["arguments"]
+    assert not hasattr(java_build, "_RUN_THE_TESTS")
 
 
 def test_one_broken_module_does_not_end_a_maven_build_before_the_rest_is_tested():

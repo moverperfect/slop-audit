@@ -4,7 +4,7 @@
 
 This is [moverperfect/slop-audit](https://github.com/moverperfect/slop-audit), maintained by
 moverperfect. It is a fork of [openhonest/slop-audit](https://github.com/openhonest/slop-audit),
-started at commit `81a4200` and synced through `e4e4d6b`. Apart from this section, the README is
+started at commit `81a4200` and synced through `4019cc0`. Apart from this section, the README is
 upstream's, unchanged.
 
 **Why it exists.** The Python reference analyzer (`tools/l1_analyzer`) gave wrong or missing
