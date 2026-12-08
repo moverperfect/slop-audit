@@ -42,7 +42,12 @@ outside `curriculum/`, including:
 - **Curriculum (`curriculum/`):** Practitioner training curriculum materials in
   `curriculum/` are licensed under the Creative Commons
   Attribution-NonCommercial 4.0 International License (CC-BY-NC-4.0,
-  https://creativecommons.org/licenses/by-nc/4.0/), not Apache 2.0.
+  https://creativecommons.org/licenses/by-nc/4.0/), not Apache 2.0. Individuals
+  and organizations may read, study, and share the curriculum freely; commercial
+  training delivery requires authorization. This split is how the Open Honest
+  Foundation sustains itself independently so that the standard, reference
+  tools, and research remain permanently free under Apache 2.0 without feature
+  gating or vendor lock-in.
 - **Trademarks:** Per Section 6 of Apache 2.0, the **Open Honest**,
   **Honest Framework**, **Honest Code**, **Slop Audit**, and
   **Certified Honest Practitioner** names and marks are not licensed under
