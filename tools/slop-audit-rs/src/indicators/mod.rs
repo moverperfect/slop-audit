@@ -17,6 +17,7 @@ pub mod god_files;
 pub mod interleaving;
 pub mod mutable_state;
 pub mod path_cover;
+pub mod promiscuous;
 pub mod secret_rules;
 pub mod secret_scan;
 pub mod thread_scanners;

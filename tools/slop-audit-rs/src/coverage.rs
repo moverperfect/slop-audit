@@ -41,9 +41,8 @@ const NO_BAND: &str = "not measured";
 /// 16/16 for weeks across a set that silently excluded L1.18, because nothing compared the
 /// key sets themselves.
 ///
-/// Every member but L1.18p is measured here. The reference grew promiscuous-state on
-/// 2026-11-08; the binary emits the row as "not measured" so absence is a GAP, not a
-/// missing-key DIFF.
+/// Every member is measured here, including L1.18p. A row whose band is "not measured"
+/// is still a GAP in the differ, for the next indicator the canon adds after this one.
 pub const CANONICAL: &[(&str, &str)] = &[
     ("L1.1", "commit-message-quality"),
     ("L1.2", "commit-size"),

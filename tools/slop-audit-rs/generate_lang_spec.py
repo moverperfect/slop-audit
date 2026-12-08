@@ -50,7 +50,7 @@ passthrough_types presence_bind_types presence_methods read_write_assign_ops
 reading_macros record_enum resting_types return_types safe_arg_calls scope_by_receiver
 sink_types slice_types sub_index sub_positional suspension_types sub_value subscript_types switch_types
 this_idents unary_types unread_operand_types value_preserving_methods value_wrapper_types
-write_in_place_ops write_methods writing_builtins
+write_in_place_ops write_methods writing_builtins typed_param_types
 """.split()
 
 # Two-field choice rows would otherwise classify as map_pair (the local_binding shape).
@@ -83,7 +83,7 @@ resource_calls return_type_field scalar_types silencing_calls status_types
 step_binding_calls step_calls step_markers steps_discard_the_result
 test_block_calls test_module_markers test_name_prefixes try_types type_test_calls
 type_test_operators type_test_subject type_test_type type_test_types typed_param_name
-typed_param_type typed_param_types
+typed_param_type
 """.split()
 
 

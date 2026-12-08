@@ -175,17 +175,9 @@ fn measured(repo: &Path, language: &str, exec_tests: bool) -> Vec<Indicator> {
         band: state.band.clone(),
         details: state.details.clone(),
     });
-    // L1.18p. Promiscuous state mutation. The reference grew this on 2026-11-08; this
-    // binary has not ported the reader, so the row exists and says so. Silence would be
-    // a missing-key DIFF in the in-tree differ; "not measured" is a GAP.
-    panel.push(Indicator {
-        code: "L1.18p".into(),
-        label: "promiscuous-state".into(),
-        value: "not measured".into(),
-        band: "not measured".into(),
-        details: "not ported: promiscuous state mutation is measured only by the Python \
-                  reference".into(),
-    });
+    // L1.18p. Promiscuous state mutation. Four languages, refused by name for the rest.
+    // No band: no threshold was set in advance.
+    panel.push(indicators::promiscuous::analyze(repo, language));
     // thread_surface, additive: every site where a compiler-enforced thread-safety
     // guarantee is overridden by hand or is simply absent. A fact about the syntax, never a
     // claim that a race exists.

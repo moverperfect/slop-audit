@@ -81,6 +81,33 @@ def panel_from_tsv(out: str) -> dict[str, Reading]:
     return panel
 
 
+def l118p_row(want: object) -> Reading:
+    """The reference publishes L1.18p as a four-number reading or a refusal string.
+
+    The binary prints value/band/details, so this is the one place the two shapes meet.
+    Band is n/a because no threshold was set in advance: a band would imply one.
+    """
+    if isinstance(want, str):
+        return {"value": "n/a", "band": "n/a", "details": want}
+    if isinstance(want, dict) and "promiscuous_class_pct" in want:
+        return {
+            "value": f"{want['promiscuous_class_pct']:.1f}",
+            "band": "n/a",
+            "details": (
+                f"{want['promiscuous_classes']}/{want['classes']} classes, "
+                f"median {want['median_mutators']:.1f} mutators, "
+                f"{want['unbounded_class_pct']:.1f}% unbounded, "
+                f"{want['functions_touching_pct']:.1f}% of functions touch written fields; "
+                f"{want['access_control_rule']}; "
+                f"{want['mutator_calls_by_type']} calls by type, "
+                f"{want['mutator_calls_by_name']} by name"
+            ),
+        }
+    if isinstance(want, dict):
+        return want
+    return {"value": "", "band": "", "details": ""}
+
+
 def render(value) -> str:
     """The reference's JSON value as the Rust side prints it: a string verbatim, any
     number through json.dumps (so 0.0 stays "0.0" and 47 stays "47")."""
@@ -183,7 +210,7 @@ def compare_panels(reference: dict[str, Reading], ported: dict[str, Reading], *,
         say(f"SKIP  {code}: not in the reference panel")
     diffs = len(missing)
     for code in sorted(codes, key=order):
-        want = reference[code]
+        want = l118p_row(reference[code]) if code == "L1.18p" else reference[code]
         got = ported[code]
         fields = [
             ("value", render(want.get("value", "")), got["value"]),
