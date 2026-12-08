@@ -112,6 +112,7 @@ pub struct LangSpec {
     pub write_in_place_ops: &'static [(&'static str, &'static [&'static str])],
     pub write_methods: &'static [&'static str],
     pub writing_builtins: &'static [&'static str],
+    pub typed_param_types: &'static [&'static str],
 }
 
 /// Every language, in the reference's own declaration order.
@@ -213,6 +214,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[],
         write_methods: &["add", "append", "appendleft", "clear", "difference_update", "discard", "extend", "insert", "intersection_update", "remove", "reverse", "sort", "symmetric_difference_update", "update"],
         writing_builtins: &[],
+        typed_param_types: &["typed_parameter", "typed_default_parameter"],
     },
     LangSpec {
         key: "javascript",
@@ -311,6 +313,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("update_expression", &["++", "--"])],
         write_methods: &["add", "clear", "copyWithin", "fill", "push", "set", "sort", "unshift"],
         writing_builtins: &["clearInterval", "clearTimeout"],
+        typed_param_types: &[],
     },
     LangSpec {
         key: "java",
@@ -409,6 +412,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("update_expression", &["++", "--"])],
         write_methods: &["add", "addAll", "clear", "offer", "push", "put", "putAll"],
         writing_builtins: &[],
+        typed_param_types: &["formal_parameter"],
     },
     LangSpec {
         key: "csharp",
@@ -507,6 +511,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("postfix_unary_expression", &["++", "--"]), ("prefix_unary_expression", &["++", "--"])],
         write_methods: &["Add", "AddRange", "Clear", "Enqueue", "Insert", "Push", "Set"],
         writing_builtins: &[],
+        typed_param_types: &["parameter"],
     },
     LangSpec {
         key: "rust",
@@ -605,6 +610,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[],
         write_methods: &["append", "clear", "extend", "insert", "push", "push_back", "push_front", "retain", "truncate"],
         writing_builtins: &[],
+        typed_param_types: &["parameter"],
     },
     LangSpec {
         key: "ruby",
@@ -703,6 +709,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("binary", &["<<"])],
         write_methods: &["append", "clear", "concat", "delete_if", "fill", "insert", "map!", "merge!", "push", "reject!", "store", "unshift", "update"],
         writing_builtins: &[],
+        typed_param_types: &[],
     },
     LangSpec {
         key: "c",
@@ -801,6 +808,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("update_expression", &["++", "--"])],
         write_methods: &[],
         writing_builtins: &[],
+        typed_param_types: &["parameter_declaration"],
     },
     LangSpec {
         key: "go",
@@ -899,6 +907,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("inc_statement", &["++"]), ("dec_statement", &["--"])],
         write_methods: &[],
         writing_builtins: &["clear", "delete"],
+        typed_param_types: &["parameter_declaration"],
     },
     LangSpec {
         key: "typescript",
@@ -997,6 +1006,7 @@ pub const LANG_SPECS: &[LangSpec] = &[
         write_in_place_ops: &[("update_expression", &["++", "--"])],
         write_methods: &["add", "clear", "copyWithin", "fill", "push", "set", "sort", "unshift"],
         writing_builtins: &["clearInterval", "clearTimeout"],
+        typed_param_types: &["required_parameter", "optional_parameter"],
     },
 ];
 

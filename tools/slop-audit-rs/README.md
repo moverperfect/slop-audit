@@ -10,9 +10,7 @@ The Python `l1_analyzer` stays the **canonical** instrument. This crate is a cer
 
 All nine supported languages are linked and driven off one table (`src/lang.rs`, ported from `LANG_CFG`): Python, Rust, C, Java, TypeScript, C#, JavaScript, Ruby, Go.
 
-Twenty-five of the twenty-six indicators the panel carries are ported and validated equal to the Python reference: L1.1 through L1.20, L1.18b, and the four additive checks (absolute paths, thread surface, path cover, interleaving robustness), across thirteen pinned repositories in nine languages and across nine projects of our own whose tests are actually executed.
-
-**L1.18p is the twenty-sixth and is not ported.** The reference grew it on 2026-11-08 and the port has no such row, so `validate_corpus.py` reports it absent on every repository. It went unseen for three commits because the differ itself crashed on the indicator's code before comparing anything. Both are filed: the missing reader is `slop-audit-npu`, and the reason nobody noticed is `slop-audit-73s`, since no gate runs this differ.
+All twenty-six indicators the panel carries are ported and validated equal to the Python reference: L1.1 through L1.20, L1.18b, L1.18p, and the four additive checks (absolute paths, thread surface, path cover, interleaving robustness), across thirteen pinned repositories in nine languages and across nine projects of our own whose tests are actually executed.
 
 **L1.12, L1.13 and L1.14 changed shape, by decision of 2026-08-13 and done on 2026-08-19.** The Python reference delegated them to vulture, jscpd and gitleaks and reported `n/a` when the tool was absent, which was most of the time and, for L1.13, every time: it returned `n/a` on every repository this methodology had ever measured. Three ecosystems' worth of tooling cannot be asked of an auditor at a client site, so all three are now native on tree-sitter in both tools, and `spec/03-layer1-indicators.md` defines each as an algorithm precisely enough to reimplement rather than deferring to whichever tool happens to be installed.
 
@@ -39,7 +37,7 @@ uv run validate_corpus.py csharp     # one language, or one slug
 
 Real repositories are the point. A synthetic fixture agrees on zeros; these do not. Measured 2026-08-19: 2,452 type escapes and 16,807 decision points across the corpus, L1.15 spanning 6.4% on RestSharp to 26.2% on requests, and L1.17 spanning zero to 15.1% on libuv. An indicator that only ever ran against a hand-written fixture has not been validated, it has been rehearsed.
 
-The current panel is equal on every indicator, across every repository in the manifest and all nine languages. There are no GAP lines left: L1.14, the secret scan, was the last indicator the binary did not measure, and it was ported on 2026-09-23. The GAP machinery stays in the differ, because the next indicator the canon adds will arrive here after it arrives in the reference.
+The current panel is equal on every indicator, across every repository in the manifest and all nine languages. There are no GAP lines left: L1.18p, promiscuous state mutation, was the last indicator the binary did not measure. The GAP machinery stays in the differ, because the next indicator the canon adds will arrive here after it arrives in the reference.
 
 `validate_exec.py` is the second sweep, and it is the one that EXECUTES. `corpus.toml` is thirteen real repositories and the sweep over it runs neither tool's execution path, on purpose, so L1.19's runtime half and the whole of L1.20 were compared by nothing in nine languages. `exec-corpus.toml` names nine projects of about ten lines each that we wrote, so the objection does not apply:
 

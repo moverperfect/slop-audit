@@ -39,6 +39,7 @@ mod tests {
         assert!(python.this_idents.contains(&"self"));
         assert_eq!(python.assign_left, "left");
         assert_eq!(python.call_fn, "function");
+        assert!(python.typed_param_types.contains(&"typed_parameter"));
 
         let rust = spec_for("rust").expect("rust");
         assert!(rust.this_idents.contains(&"self"));
