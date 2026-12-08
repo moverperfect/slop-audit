@@ -321,25 +321,20 @@ fn call_sites(
     if declares_receiver { (hits, 0) } else { (0, hits) }
 }
 
-/// Python 3 `round(numer / denom * 100, 1)` via integer half-to-even.
+/// Python 3 `round(x, 1)`: the IEEE-754 value, then round-half-even at one decimal.
+fn python_round1(x: f64) -> f64 {
+    (x * 10.0).round_ties_even() / 10.0
+}
+
+/// Python 3 `round(numer / denom * 100, 1)`.
+///
+/// The product is the same float the reference stores. An exact 23/80 is 28.75, but
+/// the IEEE value is 28.749999999999996, so Python prints 28.7 rather than 28.8.
 fn ratio_pct(numer: usize, denom: usize) -> f64 {
     if denom == 0 {
         return 0.0;
     }
-    let scaled = numer as u128 * 1000;
-    let d = denom as u128;
-    let q = scaled / d;
-    let r = scaled % d;
-    let bump = if r * 2 > d {
-        1
-    } else if r * 2 < d {
-        0
-    } else if q % 2 == 0 {
-        0
-    } else {
-        1
-    };
-    (q + bump) as f64 / 10.0
+    python_round1(numer as f64 / denom as f64 * 100.0)
 }
 
 fn median(mut counts: Vec<usize>) -> f64 {
@@ -418,7 +413,7 @@ pub fn promiscuous_state(repo: &Path, lang: &str) -> Result<Reading, String> {
     let (by_type, by_name) = call_sites(&files, lang, &named);
     Ok(Reading {
         promiscuous_class_pct: ratio_pct(promiscuous.len(), readings.len()),
-        median_mutators: if counts.is_empty() { 0.0 } else { median(counts) },
+        median_mutators: if counts.is_empty() { 0.0 } else { python_round1(median(counts)) },
         unbounded_class_pct: if promiscuous.is_empty() {
             0.0
         } else {
@@ -828,5 +823,8 @@ export function run(order: Order): void {
         assert_eq!(ratio_pct(2, 3), 66.7);
         assert_eq!(ratio_pct(1, 16), 6.2);
         assert_eq!(ratio_pct(3, 16), 18.8);
+        // Halfway in the rationals, not in IEEE-754: Python's stored float wins.
+        assert_eq!(ratio_pct(23, 80), 28.7);
+        assert_eq!(ratio_pct(49, 80), 61.3);
     }
 }
