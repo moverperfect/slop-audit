@@ -47,9 +47,9 @@ test that fails without it. The commit messages explain the defect and the chang
   scorecard printed for an unmeasured reading, the L1.20 failure line, a `/media` web path
   reported as a machine path, and a much faster walk past ignored `node_modules`.
 
-**Not brought along.** The Rust port (`tools/slop-audit-rs`) has not been updated to match. Where
-this fork changed the Python reference's rules, the port still reads the old ones. Only its
-generated language tables were regenerated, where a commit changed the table they come from.
+**Rust port.** The portable bundle (`tools/slop-audit-rs`) has been brought in line with this
+fork's Python rules. Parity CI checks the two agree: 26/26 in-tree, and 26/26 across the
+pinned corpus, with no GAP lines.
 
 **License.** Apache License 2.0, as upstream; see `LICENSE`. In line with section 4(b), files
 changed in this fork are modified from the original Slop Audit files. `git log 81a4200..` lists
