@@ -63,10 +63,10 @@ Pipeline YAML is parsed with PyYAML, a new runtime dependency of the Python refe
   - `test_a_pipeline_outside_github_is_still_a_pipeline.py` now asserts what was read and what it covers, including that five definitions which run nothing read 0 and Slop.
   - `test_basic.py::test_config_indicators_present` gives its workflow a step.
   - `test_ci_cd_is_measured_by_the_gates_it_runs.py` holds the new rule.
+- **The Rust port** now reads the same command table, follows the same templates, and bands on coverage. It was ported in `954393f`. In-tree and pinned-corpus parity both report L1.10 EQUAL.
 
 ## What this cannot see
 
 - **A pipeline defined in the CI service rather than the repository.** Every classic Azure DevOps release and every Jenkins job configured in its UI reads zero, as before.
 - **A tool the table does not list, or one run by a script it cannot open.** A repository's own shell script is opaque. Such a step credits nothing, so the reading under-counts rather than guessing.
 - **A deployment with no address in reach.** A smoke test that finds its target from a secret or a config file, with no deploy earlier in its job and no URL-shaped parameter or variable, is read as a test.
-- **The Rust port** still reads L1.10 as a file count. It has not been brought along.
