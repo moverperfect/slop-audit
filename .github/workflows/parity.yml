@@ -16,7 +16,7 @@ jobs:
     name: Rust port equals the Python reference
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The git indicators read the log, so a shallow clone would compare two tools
           # on one commit rather than on a history.
@@ -53,7 +53,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Install uv
