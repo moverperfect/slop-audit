@@ -25,7 +25,7 @@ jobs:
       run:
         working-directory: tools/slop-audit-rs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: cargo build --release --locked
       # The grammar-load test is the one that matters here: a grammar crate compiled
