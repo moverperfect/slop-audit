@@ -12,7 +12,9 @@ honestly means emptying PATH, the way test_basic.py does.
 import shutil
 
 import pytest
+
 from l1_analyzer import rust_trace
+from l1_analyzer.harness import _run_untrusted
 
 _HAS_CARGO = shutil.which("cargo") is not None
 
@@ -60,9 +62,30 @@ def _crate(tmp_path):
     return tmp_path
 
 
+def _compiled(crate):
+    """Build the crate's test binary before `test_determinism` starts its clock.
+
+    L1.20 treats `cargo test` exit 124 as timeout and returns before it looks at
+    whether the suite collected anything. That order is right: a compile that did
+    not finish has no result line, so calling it "no tests" would be a lie. The
+    first `cargo test` on a cold Windows runner can spend the whole 120s in rustc,
+    so an empty crate reports timeout instead of n/a. `cargo test --no-run` pays
+    for rustc here, in the same allowlisted environment the harness uses, so the
+    120s measures the suite; a hang of `cargo test` after the binary exists still
+    returns timeout.
+    """
+    cargo = shutil.which("cargo")
+    built = _run_untrusted(
+        [cargo, "test", "--no-run", "--quiet"],
+        cwd=crate, env={}, timeout_seconds=300,
+    )
+    assert built.returncode == 0, built.stderr or built.stdout
+    return crate
+
+
 @pytest.mark.skipif(not _HAS_CARGO, reason="needs a Rust toolchain (cargo)")
 def test_determinism_runs_the_suite_and_reports_five_of_five(tmp_path):
-    result = rust_trace.test_determinism(_crate(tmp_path), runs=5, timeout_seconds=120)
+    result = rust_trace.test_determinism(_compiled(_crate(tmp_path)), runs=5, timeout_seconds=120)
     assert result["value"] == "5/5"
     assert result["band"] == "Healthy"
 
@@ -72,6 +95,6 @@ def test_determinism_is_na_when_no_tests(tmp_path):
     (tmp_path / "Cargo.toml").write_text('[package]\nname = "empty"\nversion = "0.1.0"\nedition = "2021"\n')
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "lib.rs").write_text("pub fn f() {}\n")
-    result = rust_trace.test_determinism(tmp_path, runs=5, timeout_seconds=120)
+    result = rust_trace.test_determinism(_compiled(tmp_path), runs=5, timeout_seconds=120)
     assert result["band"] == "n/a"
     assert "no tests" in result["details"]
