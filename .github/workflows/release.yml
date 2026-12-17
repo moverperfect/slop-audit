@@ -36,15 +36,15 @@ jobs:
         run: file target/x86_64-unknown-linux-musl/release/slop-audit-rs | grep -q "static-pie"
       - name: Record the Linux panel for the cross-platform diff
         run: ./target/x86_64-unknown-linux-musl/release/slop-audit-rs "$GITHUB_WORKSPACE" --tsv > panel-linux.tsv
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: slop-audit-rs-x86_64-linux-musl
           path: tools/slop-audit-rs/target/x86_64-unknown-linux-musl/release/slop-audit-rs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: slop-audit-rs-x86_64-windows
           path: tools/slop-audit-rs/target/x86_64-pc-windows-gnu/release/slop-audit-rs.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: panel-linux
           path: tools/slop-audit-rs/panel-linux.tsv
@@ -63,11 +63,11 @@ jobs:
         run: cargo build --release --locked
       - name: Record the macOS panel for the cross-platform diff
         run: ./target/release/slop-audit-rs "$GITHUB_WORKSPACE" --tsv > panel-macos.tsv
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: slop-audit-rs-aarch64-macos
           path: tools/slop-audit-rs/target/release/slop-audit-rs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: panel-macos
           path: tools/slop-audit-rs/panel-macos.tsv
@@ -80,11 +80,11 @@ jobs:
     needs: [linux-and-windows, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: panel-linux
           path: linux
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: panel-macos
           path: macos
@@ -105,7 +105,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
       - name: Name each binary for its platform, and checksum them

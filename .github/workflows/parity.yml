@@ -22,7 +22,7 @@ jobs:
           # on one commit rather than on a history.
           fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
       - name: Sync the reference
         run: uv sync --extra dev
         working-directory: tools/l1_analyzer
@@ -57,7 +57,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
       - name: Sync the reference
         run: uv sync --extra dev
         working-directory: tools/l1_analyzer
@@ -65,7 +65,7 @@ jobs:
         run: cargo build --release --locked
         working-directory: tools/slop-audit-rs
       - name: Cache the corpus clones
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/slop-audit-corpus
           # The manifest pins every commit, so its hash is the cache identity: change a
