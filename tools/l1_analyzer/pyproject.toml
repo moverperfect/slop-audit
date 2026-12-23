@@ -65,6 +65,12 @@ markers = [
     "rust: scenario exercises the Rust grammar",
     "c: scenario exercises the C grammar",
     "multi-lang: scenario is asserted across every supported grammar",
+    "l1-12: BDD feature tag",
+    "dead-code: BDD feature tag",
+    "vacuity: BDD feature tag",
+    "state-census: BDD feature tag",
+    "state-bounds-filters: BDD feature tag",
+    "state-partition: BDD feature tag",
 ]
 
 # Coverage is scoped to the package under audit, not the test scaffolding, so
