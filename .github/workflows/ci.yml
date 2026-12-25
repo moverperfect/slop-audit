@@ -10,13 +10,33 @@ on:
 
 jobs:
   python:
-    name: L1 analyzer tests (${{ matrix.os }})
+    name: L1 analyzer tests (${{ matrix.os }}, ${{ matrix.suite }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # Three runners share the suite. The two lists below are most of the slow files, and
+        # `rest` is every other file, so a new test file runs without being named here.
+        suite: [toolchains, self-audit, rest]
     env:
+      # Builds and runs small projects with npm, Maven, Gradle, dotnet, cargo, go and bundler.
+      TOOLCHAINS: >-
+        tests/test_tracers_against_real_toolchains.py
+        tests/test_jest_is_actually_measured.py
+        tests/test_rust_trace.py
+        tests/test_go_coverage_needs_tests_to_have_run.py
+        tests/test_the_build_systems_that_are_not_maven.py
+      # Runs the analyzer over this whole repository.
+      SELF_AUDIT: >-
+        tests/test_the_honest_code_ratchet.py
+        tests/test_a_finding_names_one_file_one_way.py
+        tests/test_the_cli_paths_run.py
+        tests/test_the_gate_does_not_report_a_zero_it_never_measured.py
+        tests/test_the_indicator_filter_refuses_what_it_cannot_run.py
+        tests/test_a_grade_over_no_state_says_so.py
+        tests/test_no_dead_code_in_this_repo.py
+        tests/test_vacuity.py
       # GitHub's Windows runner uses a locale code page. Collection reads source as
       # that page unless Python is in UTF-8 mode, and one module then raises before
       # any test runs. Harmless on Linux, where UTF-8 is already the default.
@@ -34,8 +54,31 @@ jobs:
           cache-dependency-glob: tools/l1_analyzer/uv.lock
       - name: Sync dependencies
         run: uv sync --extra dev
+      # An npm install into C: takes three to four times as long as one into D:. The other
+      # two suites keep the default, so the temp folder and the checkout still sit on
+      # different drives in most of the Windows tests.
+      - name: Put temporary projects on the fast disk
+        if: runner.os == 'Windows' && matrix.suite == 'toolchains'
+        shell: bash
+        run: |
+          mkdir -p /d/tmp
+          echo 'TEMP=D:\tmp' >> "$GITHUB_ENV"
+          echo 'TMP=D:\tmp' >> "$GITHUB_ENV"
+      # pytest-xdist is asked for here rather than in pyproject.toml, so uv.lock stays the
+      # same as upstream's.
       - name: Run test suite
-        run: uv run pytest -q
+        shell: bash
+        run: |
+          # Stops here, naming the file, when a listed one has been renamed or deleted.
+          ls $TOOLCHAINS $SELF_AUDIT > /dev/null
+          case "${{ matrix.suite }}" in
+            # A file to a worker: its tests share installed projects, and two workers would
+            # each install them, at the same time, into one NuGet or npm cache.
+            toolchains) files="--dist loadfile $TOOLCHAINS" ;;
+            self-audit) files="$SELF_AUDIT" ;;
+            rest) files=$(printf -- '--ignore=%s ' $TOOLCHAINS $SELF_AUDIT) ;;
+          esac
+          uv run --with pytest-xdist==3.8.0 pytest -q -n auto --durations=10 $files
 
   rust:
     name: cargo test (${{ matrix.os }})
