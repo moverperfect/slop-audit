@@ -1,12 +1,23 @@
 name: CI
 
 # Test suites for the Python reference analyzer and the Rust portable bundle.
-# Push on every branch, and every pull request. Linux plus Windows, because this
-# fork's analyzer is meant to run on both (suite start/stop, UTF-8 reads, vitest
-# colour). macOS is left to the portable-bundle workflow, which already builds there.
+# Every pull request, every push to main and every release tag. A pushed branch with a pull
+# request used to run all of this twice, on the branch and on its merge with main. Run it by
+# hand for a branch without a pull request, or one whose pull request has conflicts, because
+# GitHub does not start those. Linux plus Windows, because this fork's analyzer is meant to
+# run on both (suite start/stop, UTF-8 reads, vitest colour). macOS is left to the
+# portable-bundle workflow, which already builds there.
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+
+# A new push to a pull request stops the run it replaces. Every push to main keeps its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   python:
