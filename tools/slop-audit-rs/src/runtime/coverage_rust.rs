@@ -16,7 +16,7 @@
 //! FOUND where this reports the share REACHED.
 
 use crate::runtime::determinism::{not_measured, Reading};
-use crate::runtime::runners::{first_line, which};
+use crate::runtime::runners::{first_line, unknown_from, which};
 use crate::runtime::{coverage_band, run_untrusted, timeout_note, TIMED_OUT};
 use std::path::{Path, PathBuf};
 
@@ -211,13 +211,17 @@ pub fn rust_coverage(repo: &Path, timeout_seconds: f64, cargo_args: &[String]) -
         return not_measured(format!("coverage produced no data (cargo exit {}): {}",
                                     run.status, first_line(said)));
     }
+    let output = format!("{}{}", run.stdout, run.stderr);
+    if unknown_from(run.cut, tests_run(&output) > 0, &[]) {
+        return not_measured(format!("the suite {}; coverage not measured", crate::runtime::CUT));
+    }
     let Some(report) = raw.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {
         return not_measured("coverage report was unreadable");
     };
     coverage_verdict(region_totals(&report), run.status,
                      &toolchain_named(repo, timeout_seconds), timeout_seconds,
-                     &format!("{}{}", run.stdout, run.stderr),
+                     &output,
                      files_measured(&report), cargo_args)
 }
 

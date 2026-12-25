@@ -136,6 +136,8 @@ pub fn java_determinism(repo: &Path, runs: usize, timeout_seconds: f64,
             status: finished.status,
             isolation: finished.isolation,
             ran_tests: finished.status != TIMED_OUT && evidence.is_ok(),
+            // Read from the reports, which are whole whatever the console said.
+            cut: false,
             summary: evidence.clone().unwrap_or_default(),
             why_it_did_not_run: format!("{} under {jdk}",
                                         evidence.err().unwrap_or("")),
