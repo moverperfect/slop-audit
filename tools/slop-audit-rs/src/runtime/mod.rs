@@ -33,7 +33,8 @@ pub mod runners_js;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// What one finished run of a suite left behind.
@@ -68,35 +69,62 @@ pub const TIMED_OUT: i32 = 124;
 /// pipe open for as long as it lives, and what it says then is not worth waiting for.
 const AFTER_THE_KILL: Duration = Duration::from_secs(2);
 
-/// One stream of a running suite, read on a thread as it is written.
+/// How much of one stream is kept. A suite can print without end until its clock runs out, and
+/// what it prints must not fill the memory of the machine auditing it. The end is what is
+/// kept, because that is where a runner writes its summary.
+const KEPT: usize = 32 * 1024 * 1024;
+
+/// What one stream has said so far, and how much of its start was let go.
+#[derive(Default)]
+struct Heard {
+    bytes: Vec<u8>,
+    dropped: usize,
+}
+
+/// One stream of a running suite, and the thread that reads it as it is written.
+struct Stream {
+    heard: Arc<Mutex<Heard>>,
+    reader: JoinHandle<()>,
+}
+
+/// Start reading a stream.
 ///
 /// A pipe holds a few dozen kilobytes. Read only at the end, a suite that said more than that
 /// stopped at its next write, and the harness reported it as timed out.
 ///
-/// The channel closes when the stream does, which is how `said_by` knows there is no more.
-fn listen(stream: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
-    let (send, heard) = channel();
-    if let Some(mut stream) = stream {
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 8192];
-            while let Ok(read @ 1..) = stream.read(&mut chunk) {
-                if send.send(chunk[..read].to_vec()).is_err() {
-                    break;
-                }
+/// The thread ends with the stream, or at the first read after nobody is left to tell.
+fn listen(stream: Option<impl Read + Send + 'static>) -> Stream {
+    let heard = Arc::new(Mutex::new(Heard::default()));
+    let told = Arc::downgrade(&heard);
+    let reader = std::thread::spawn(move || {
+        let Some(mut stream) = stream else { return };
+        let mut chunk = [0u8; 8192];
+        while let Ok(read @ 1..) = stream.read(&mut chunk) {
+            let Some(heard) = told.upgrade() else { return };
+            let Ok(mut heard) = heard.lock() else { return };
+            heard.bytes.extend_from_slice(&chunk[..read]);
+            // Only at twice the limit, so the bytes are moved once for every KEPT of them.
+            if heard.bytes.len() >= 2 * KEPT {
+                let extra = heard.bytes.len() - KEPT;
+                heard.bytes.drain(..extra);
+                heard.dropped += extra;
             }
-        });
-    }
-    heard
+        }
+    });
+    Stream { heard, reader }
 }
 
-/// Everything said by the time the stream closed, or by `until` where it has not.
-/// What was already heard is returned even when `until` has passed.
-fn said_by(until: Instant, heard: &Receiver<Vec<u8>>) -> String {
-    let mut said = Vec::new();
-    while let Ok(chunk) = heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        said.extend(chunk);
+/// What was said by the time the stream closed, or by `until` where it has not.
+fn said_by(until: Instant, stream: &Stream) -> String {
+    while !stream.reader.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
     }
-    String::from_utf8_lossy(&said).into_owned()
+    let Ok(heard) = stream.heard.lock() else { return String::new() };
+    let said = String::from_utf8_lossy(&heard.bytes);
+    if heard.dropped == 0 {
+        return said.into_owned();
+    }
+    format!("[the first {} bytes of this output were not kept]\n{said}", heard.dropped)
 }
 
 /// Run untrusted test code in a new process group, and kill the whole group on timeout.
@@ -373,6 +401,15 @@ mod tests {
         assert_eq!(run.status, 0, "{}", run.stderr);
         assert_eq!(run.stdout.len(), 3_000_000);
         assert!(run.stderr.contains("err"));
+    }
+
+    #[test]
+    fn a_suite_that_never_stops_printing_does_not_fill_the_memory() {
+        let printed = std::io::repeat(b'x').take(5 * KEPT as u64).chain(&b"the summary"[..]);
+        let said = said_by(Instant::now() + Duration::from_secs(60), &listen(Some(printed)));
+        assert!(said.len() < 2 * KEPT + 100, "{} bytes were kept", said.len());
+        assert!(said.ends_with("the summary"), "the end is the half worth keeping");
+        assert!(said.starts_with("[the first "), "a reader is told the start is missing");
     }
 
     #[test]
