@@ -55,6 +55,8 @@ pub struct Attempt {
     /// Whether this attempt executed any tests at all. A compilation failure and a module
     /// with no tests both answer false, and neither is a determinism data point.
     pub ran_tests: bool,
+    /// Whether `ran_tests` was read from output whose start was let go, and so is not known.
+    pub cut: bool,
     /// What to say about an attempt that ran and failed, so a low score arrives carrying
     /// its own reason instead of a bare number.
     pub summary: String,
@@ -87,6 +89,10 @@ where
                 "{} ({} {made}); determinism not measured{}{}",
                 words.timed_out, words.unit, timeout_note(timeout_seconds),
                 attempt.isolation.note()));
+        }
+        if attempt.cut {
+            return not_measured(format!("the suite {} ({} {made}); determinism not measured",
+                                        crate::runtime::CUT, words.unit));
         }
         if !attempt.ran_tests {
             return not_measured(format!(
@@ -129,12 +135,12 @@ mod tests {
     }
 
     fn clean() -> Attempt {
-        Attempt { status: 0, isolation: crate::runtime::Isolation::Grouped, ran_tests: true,
+        Attempt { status: 0, isolation: crate::runtime::Isolation::Grouped, ran_tests: true, cut: false,
                   summary: "Tests run: 12".into(), why_it_did_not_run: String::new() }
     }
 
     fn failed() -> Attempt {
-        Attempt { status: 1, isolation: crate::runtime::Isolation::Grouped, ran_tests: true,
+        Attempt { status: 1, isolation: crate::runtime::Isolation::Grouped, ran_tests: true, cut: false,
                   summary: "Tests run: 12, Failures: 2".into(),
                   why_it_did_not_run: String::new() }
     }
@@ -167,7 +173,7 @@ mod tests {
         // A compilation failure is not flakiness. Nought of five here would read as a
         // flaky suite, which is a claim about the audited code rather than about us.
         let attempts = vec![clean(), Attempt {
-            status: 1, isolation: crate::runtime::Isolation::Grouped, ran_tests: false,
+            status: 1, isolation: crate::runtime::Isolation::Grouped, ran_tests: false, cut: false,
             summary: String::new(),
             why_it_did_not_run: "no tests executed under a runtime".into() }];
         let reading = tally(attempts, &words(), 300.0);
@@ -180,7 +186,7 @@ mod tests {
     fn a_timed_out_run_names_its_seed_and_the_seconds_it_was_allowed() {
         let attempts = vec![clean(), Attempt {
             status: TIMED_OUT, isolation: crate::runtime::Isolation::Grouped,
-            ran_tests: false, summary: String::new(),
+            ran_tests: false, cut: false, summary: String::new(),
             why_it_did_not_run: String::new() }];
         let reading = tally(attempts, &words(), 300.0);
         assert_eq!(reading.band, "n/a");
@@ -196,17 +202,30 @@ mod tests {
         // go and look for it.
         let attempts = vec![Attempt {
             status: TIMED_OUT, isolation: crate::runtime::Isolation::NotAvailable,
-            ran_tests: false, summary: String::new(),
+            ran_tests: false, cut: false, summary: String::new(),
             why_it_did_not_run: String::new() }];
         let reading = tally(attempts, &words(), 300.0);
         assert!(reading.details.contains("may still be running"), "{}", reading.details);
     }
 
     #[test]
+    fn output_that_was_cut_decides_nothing() {
+        // A build failure's marker can be in the part that was let go, and the FAIL left in
+        // the rest would then score a suite that never ran.
+        let read = |ran_tests| tally(
+            vec![Attempt { cut: true, status: 1, ran_tests, ..clean() }], &words(), 300.0);
+        for reading in [read(true), read(false)] {
+            assert_eq!(reading.band, "n/a");
+            assert!(reading.details.contains("32 MB"), "{}", reading.details);
+            assert!(!reading.details.contains("did not run"), "{}", reading.details);
+        }
+    }
+
+    #[test]
     fn a_timeout_where_the_kill_reached_everything_adds_nothing() {
         let attempts = vec![Attempt {
             status: TIMED_OUT, isolation: crate::runtime::Isolation::Grouped,
-            ran_tests: false, summary: String::new(),
+            ran_tests: false, cut: false, summary: String::new(),
             why_it_did_not_run: String::new() }];
         let reading = tally(attempts, &words(), 300.0);
         assert!(!reading.details.contains("may still be running"));
@@ -230,7 +249,7 @@ mod tests {
             if n == 1 {
                 Attempt { status: TIMED_OUT,
                           isolation: crate::runtime::Isolation::Grouped,
-                          ran_tests: false, summary: String::new(),
+                          ran_tests: false, cut: false, summary: String::new(),
                           why_it_did_not_run: String::new() }
             } else {
                 clean()

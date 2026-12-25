@@ -30,7 +30,7 @@ pub mod runners;
 pub mod runners_java;
 pub mod runners_js;
 
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -48,6 +48,9 @@ pub struct Finished {
     pub status: i32,
     pub stdout: String,
     pub stderr: String,
+    /// Whether the start of either stream was let go, past `KEPT`. A verdict read from the
+    /// text has to refuse then: what decides it may be in the part nobody has.
+    pub cut: bool,
     /// Whether this run was isolated well enough that killing it reached its children.
     /// Read by the timeout refusal, which owes a reader the difference.
     pub isolation: Isolation,
@@ -71,14 +74,18 @@ const AFTER_THE_KILL: Duration = Duration::from_secs(2);
 
 /// How much of one stream is kept. A suite can print without end until its clock runs out, and
 /// what it prints must not fill the memory of the machine auditing it. The end is what is
-/// kept, because that is where a runner writes its summary.
+/// kept, because that is where a tool says what went wrong.
 const KEPT: usize = 32 * 1024 * 1024;
 
-/// What one stream has said so far, and how much of its start was let go.
+/// Why a run whose output was cut has no reading.
+pub const CUT: &str = "printed more than the 32 MB this harness keeps, so whether its tests ran \
+                       cannot be read";
+
+/// What one stream has said so far, and whether its start was let go.
 #[derive(Default)]
 struct Heard {
     bytes: Vec<u8>,
-    dropped: usize,
+    cut: bool,
 }
 
 /// One stream of a running suite, and the thread that reads it as it is written.
@@ -99,7 +106,13 @@ fn listen(stream: Option<impl Read + Send + 'static>) -> Stream {
     let reader = std::thread::spawn(move || {
         let Some(mut stream) = stream else { return };
         let mut chunk = [0u8; 8192];
-        while let Ok(read @ 1..) = stream.read(&mut chunk) {
+        loop {
+            let read = match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(read) => read,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            };
             let Some(heard) = told.upgrade() else { return };
             let Ok(mut heard) = heard.lock() else { return };
             heard.bytes.extend_from_slice(&chunk[..read]);
@@ -107,24 +120,29 @@ fn listen(stream: Option<impl Read + Send + 'static>) -> Stream {
             if heard.bytes.len() >= 2 * KEPT {
                 let extra = heard.bytes.len() - KEPT;
                 heard.bytes.drain(..extra);
-                heard.dropped += extra;
+                heard.cut = true;
             }
         }
     });
     Stream { heard, reader }
 }
 
-/// What was said by the time the stream closed, or by `until` where it has not.
-fn said_by(until: Instant, stream: &Stream) -> String {
+/// What was said by the time the stream closed, or by `until` where it has not, and whether
+/// its start was let go.
+fn said_by(until: Instant, stream: &Stream) -> (String, bool) {
     while !stream.reader.is_finished() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let Ok(heard) = stream.heard.lock() else { return String::new() };
-    let said = String::from_utf8_lossy(&heard.bytes);
-    if heard.dropped == 0 {
-        return said.into_owned();
+    let Ok(Heard { bytes, cut }) = stream.heard.lock().map(|mut heard| std::mem::take(&mut *heard))
+    else { return (String::new(), true) };
+    let said = String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+    if !cut {
+        return (said, false);
     }
-    format!("[the first {} bytes of this output were not kept]\n{said}", heard.dropped)
+    // From the next whole line. The end of one can read as a line of its own.
+    let whole = said.split_once('\n').map_or("", |(_, rest)| rest);
+    (format!("[the start of this output was not kept]\n{whole}"), true)
 }
 
 /// Run untrusted test code in a new process group, and kill the whole group on timeout.
@@ -140,7 +158,7 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
                      timeout_seconds: f64) -> Finished {
     let Some((program, args)) = command.split_first() else {
         return Finished { status: TIMED_OUT, stdout: String::new(),
-                          stderr: "no command to run".into(),
+                          stderr: "no command to run".into(), cut: false,
                           isolation: Isolation::Grouped };
     };
     // Resolve PATHEXT on Windows, then let Command::new wrap `.cmd` itself. A second
@@ -164,7 +182,7 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
         // reads this as a run that produced nothing, which is what happened.
         Err(error) => {
             return Finished { status: -1, stdout: String::new(),
-                              stderr: error.to_string(), isolation }
+                              stderr: error.to_string(), cut: false, isolation }
         }
     };
 
@@ -175,17 +193,19 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
         match child.try_wait() {
             Ok(Some(status)) => {
                 let until = deadline.max(Instant::now() + AFTER_THE_KILL);
+                let (stdout, stdout_cut) = said_by(until, &stdout);
+                let (stderr, stderr_cut) = said_by(until, &stderr);
                 return Finished {
                     status: status.code().unwrap_or(-1),
-                    stdout: said_by(until, &stdout),
-                    stderr: said_by(until, &stderr),
+                    stdout, stderr,
+                    cut: stdout_cut || stderr_cut,
                     isolation,
                 };
             }
             Ok(None) => {}
             Err(error) => {
                 return Finished { status: -1, stdout: String::new(),
-                                  stderr: error.to_string(), isolation }
+                                  stderr: error.to_string(), cut: false, isolation }
             }
         }
         if Instant::now() >= deadline {
@@ -194,10 +214,13 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
             let _ = child.kill();
             let _ = child.wait();
             let until = Instant::now() + AFTER_THE_KILL;
+            let (stdout, stdout_cut) = said_by(until, &stdout);
+            let (stderr, stderr_cut) = said_by(until, &stderr);
             return Finished {
                 status: TIMED_OUT,
-                stdout: said_by(until, &stdout),
-                stderr: said_by(until, &stderr) + "\ntimed out",
+                stdout,
+                stderr: stderr + "\ntimed out",
+                cut: stdout_cut || stderr_cut,
                 isolation: reached,
             };
         }
@@ -403,13 +426,43 @@ mod tests {
         assert!(run.stderr.contains("err"));
     }
 
+    /// A stream that is interrupted, waits to be looked at, and then says its last words.
+    struct Pausing {
+        reached: std::sync::mpsc::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+        reads: usize,
+    }
+
+    impl Read for Pausing {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            match self.reads {
+                1 => {
+                    self.reached.send(()).unwrap();
+                    self.resume.recv().unwrap();
+                    Err(ErrorKind::Interrupted.into())
+                }
+                2 => (&b"10 passed\nthe summary\n"[..]).read(into),
+                _ => Ok(0),
+            }
+        }
+    }
+
     #[test]
     fn a_suite_that_never_stops_printing_does_not_fill_the_memory() {
-        let printed = std::io::repeat(b'x').take(5 * KEPT as u64).chain(&b"the summary"[..]);
-        let said = said_by(Instant::now() + Duration::from_secs(60), &listen(Some(printed)));
-        assert!(said.len() < 2 * KEPT + 100, "{} bytes were kept", said.len());
-        assert!(said.ends_with("the summary"), "the end is the half worth keeping");
-        assert!(said.starts_with("[the first "), "a reader is told the start is missing");
+        let (reached, paused) = std::sync::mpsc::channel();
+        let (go_on, resume) = std::sync::mpsc::channel();
+        let printed = std::io::repeat(b'x').take(5 * KEPT as u64)
+            .chain(Pausing { reached, resume, reads: 0 });
+        let stream = listen(Some(printed));
+        paused.recv().unwrap();
+        // While it is still printing, which is when the memory would fill.
+        let held = stream.heard.lock().unwrap().bytes.capacity();
+        assert!(held <= 4 * KEPT, "{held} bytes were held");
+        go_on.send(()).unwrap();
+        // The line that was cut in half goes with the rest: `10 passed` could read as nought.
+        assert_eq!(said_by(Instant::now() + Duration::from_secs(60), &stream),
+                   ("[the start of this output was not kept]\nthe summary\n".to_string(), true));
     }
 
     #[test]
