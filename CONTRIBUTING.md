@@ -10,8 +10,9 @@ clone compares two tools on one commit.
 
 ## pytest
 
-Job name: **L1 analyzer tests (ubuntu-latest)**. Python 3.13, pinned by
-`tools/l1_analyzer/.python-version`.
+Job names: **L1 analyzer tests (ubuntu-latest, toolchains)**, **(ubuntu-latest,
+self-audit)** and **(ubuntu-latest, rest)**. Together the three jobs run the whole suite.
+Python 3.13, pinned by `tools/l1_analyzer/.python-version`.
 
 ```bash
 cd tools/l1_analyzer
@@ -33,6 +34,11 @@ uv run pytest -q
 The same variable is set in CI on every OS. It is a no-op on Linux, where UTF-8 is already
 the default. `uv run --extra dev pytest` from this directory is equivalent after a sync;
 CI uses the two-step form above.
+
+CI also gives each job every core, with
+`uv run --with pytest-xdist==3.8.0 pytest -q -n auto`. That works on a laptop too. A test
+that passes in a serial run and fails there usually depends on something another test
+shares.
 
 Windows pytest and cargo also run in CI and are required. They are the same commands.
 
