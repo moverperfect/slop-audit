@@ -67,6 +67,7 @@ Feature: python_coverage_prove — the pytest coverage-gap prove loop, where an 
     Given the JUnit XML pytest writes about one proof
     When verdict_from_junit reads the case it holds
     Then a failure whose exception is AssertionError is the proof's own assert firing, and any other exception is a setup failure that proves nothing about the branch
+    And an assertion counts when pytest leaves the exception's name off and writes only `assert 3 < 2`
     And the name comes out of an attribute, so no terminal width and no summary wording applies to it
     And a document that will not parse, or holds no case, is no answer at all, and the prose readings are asked next rather than a verdict being invented
     But this exists because the verdict used to come out of prose alone, and that parser was repaired three times in one day: a version moved the name, an unparsable transcript was filed as noise, and a reason cut to the terminal width read as a different exception
