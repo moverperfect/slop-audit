@@ -199,6 +199,7 @@ def io_below_the_boundary(source: Source) -> list[Finding] | None:
         reached |= (called_names_in(fn, spec, raw)
                     | names_handed_on(fn, spec, raw)) - {name}
 
+    bound_to_io = keys_bound_to_io(source["root"], spec, raw)
     found: list[Finding] = []
     for name, fn in named.items():
         touched = sorted(io_calls_in(fn, spec, raw))
@@ -214,7 +215,7 @@ def io_below_the_boundary(source: Source) -> list[Finding] | None:
         # access to read. Reported by an adopter with three such sites, and it is their
         # style rather than an accident.
         through_a_record = bool(subscript_keys_called_in(fn, spec, raw)
-                                & keys_bound_to_io(source["root"], spec, raw))
+                                & bound_to_io)
         if (name in declared and not touched and not uncertain and not through_a_record
                 and not (called_names_in(fn, spec, raw) & declared)):
             found.append(_finding(
