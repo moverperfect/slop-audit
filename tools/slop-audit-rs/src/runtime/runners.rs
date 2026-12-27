@@ -371,6 +371,15 @@ pub fn ran_tests(runner: &Runner, output: &str) -> bool {
     runner.ran_markers.iter().any(|marker| output.contains(marker))
 }
 
+/// Whether output that lost its start leaves it unknown that tests ran.
+///
+/// A marker in what was kept settles it, because losing text cannot invent one. The exception
+/// is a runner that also prints a marker for a build that never ran: that one overrules every
+/// other, and it may be what was lost.
+pub fn unknown_from(cut: bool, ran: bool, never_ran: &[&str]) -> bool {
+    cut && (!ran || !never_ran.is_empty())
+}
+
 /// The first non-empty line of a run's output, capped, which is what turns a bare score
 /// into a reason a reader can act on.
 pub fn first_line(output: &str) -> String {
@@ -523,6 +532,7 @@ pub fn test_determinism(repo: &Path, lang: &str, runs: usize, timeout_seconds: f
             status: finished.status,
             isolation: finished.isolation,
             ran_tests: ran,
+            cut: !by_code && unknown_from(finished.cut, ran, runner.never_ran),
             summary: first_line(&output),
             why_it_did_not_run: format!("{why} under {toolchain}"),
         }
@@ -839,6 +849,40 @@ mod live {
         assert_eq!(reading.band, "n/a", "{}", reading.details);
         assert!(reading.details.contains("timed out"), "{}", reading.details);
         assert!(reading.details.contains("allowed 2s"), "{}", reading.details);
+    }
+
+    #[test]
+    fn cut_output_is_refused_only_where_the_lost_part_could_decide() {
+        let go = runner_for("go").expect("go has a row").never_ran;
+        let rust = runner_for("rust").expect("rust has a row").never_ran;
+        assert!(unknown_from(true, true, go), "a build failure may be in the part that was lost");
+        assert!(!unknown_from(true, true, rust), "a kept marker says that tests ran");
+        assert!(unknown_from(true, false, rust), "the marker may be in the part that was lost");
+        assert!(!unknown_from(false, false, go), "whole output is read as it always was");
+    }
+
+    #[test]
+    fn a_real_suite_that_prints_past_the_limit_is_refused_and_not_scored() {
+        // The suite fails, so its FAIL survives in the part that is kept. Whether a build
+        // failure went with the rest is not known, so neither indicator may score it.
+        if which("go").is_none() {
+            eprintln!("skipped: go is not on PATH");
+            return;
+        }
+        let repo = go_fixture("loud");
+        std::fs::write(repo.join("band_test.go"),
+            "package fixture\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n\t\"testing\"\n)\n\n\
+             func TestLoud(t *testing.T) {\n\tline := strings.Repeat(\"x\", 1023)\n\
+             \tfor i := 0; i < 70*1024; i++ {\n\t\tfmt.Println(line)\n\t}\n\
+             \tt.Fatal(\"loud\")\n}\n")
+            .expect("written");
+        let determinism = test_determinism(&repo, "go", 3, 120.0, "go version");
+        let coverage = crate::runtime::coverage_runners::go_coverage(&repo, 120.0, "go version");
+        let _ = std::fs::remove_dir_all(&repo);
+        for reading in [determinism, coverage] {
+            assert_eq!(reading.band, "n/a", "{}", reading.details);
+            assert!(reading.details.contains("32 MB"), "{}", reading.details);
+        }
     }
 }
 

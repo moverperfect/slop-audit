@@ -30,8 +30,12 @@ pub mod runners;
 pub mod runners_java;
 pub mod runners_js;
 
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// What one finished run of a suite left behind.
 ///
@@ -44,6 +48,9 @@ pub struct Finished {
     pub status: i32,
     pub stdout: String,
     pub stderr: String,
+    /// Whether the start of either stream was let go, past `KEPT`. A verdict read from the
+    /// text has to refuse then: what decides it may be in the part nobody has.
+    pub cut: bool,
     /// Whether this run was isolated well enough that killing it reached its children.
     /// Read by the timeout refusal, which owes a reader the difference.
     pub isolation: Isolation,
@@ -61,6 +68,83 @@ impl Finished {
 /// The exit status that means the clock ran out rather than the suite deciding anything.
 pub const TIMED_OUT: i32 = 124;
 
+/// How long the output of a killed run is waited for. A process the kill missed can hold the
+/// pipe open for as long as it lives, and what it says then is not worth waiting for.
+const AFTER_THE_KILL: Duration = Duration::from_secs(2);
+
+/// How much of one stream is kept. A suite can print without end until its clock runs out, and
+/// what it prints must not fill the memory of the machine auditing it. The end is what is
+/// kept, because that is where a tool says what went wrong.
+const KEPT: usize = 32 * 1024 * 1024;
+
+/// Why a run whose output was cut has no reading.
+pub const CUT: &str = "printed more than the 32 MB this harness keeps, so whether its tests ran \
+                       cannot be read";
+
+/// What one stream has said so far, and whether its start was let go.
+#[derive(Default)]
+struct Heard {
+    bytes: Vec<u8>,
+    cut: bool,
+}
+
+/// One stream of a running suite, and the thread that reads it as it is written.
+struct Stream {
+    heard: Arc<Mutex<Heard>>,
+    reader: JoinHandle<()>,
+}
+
+/// Start reading a stream.
+///
+/// A pipe holds a few dozen kilobytes. Read only at the end, a suite that said more than that
+/// stopped at its next write, and the harness reported it as timed out.
+///
+/// The thread ends with the stream, or at the first read after nobody is left to tell.
+fn listen(stream: Option<impl Read + Send + 'static>) -> Stream {
+    let heard = Arc::new(Mutex::new(Heard::default()));
+    let told = Arc::downgrade(&heard);
+    let reader = std::thread::spawn(move || {
+        let Some(mut stream) = stream else { return };
+        let mut chunk = [0u8; 8192];
+        loop {
+            let read = match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(read) => read,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            };
+            let Some(heard) = told.upgrade() else { return };
+            let Ok(mut heard) = heard.lock() else { return };
+            heard.bytes.extend_from_slice(&chunk[..read]);
+            // Only at twice the limit, so the bytes are moved once for every KEPT of them.
+            if heard.bytes.len() >= 2 * KEPT {
+                let extra = heard.bytes.len() - KEPT;
+                heard.bytes.drain(..extra);
+                heard.cut = true;
+            }
+        }
+    });
+    Stream { heard, reader }
+}
+
+/// What was said by the time the stream closed, or by `until` where it has not, and whether
+/// its start was let go.
+fn said_by(until: Instant, stream: &Stream) -> (String, bool) {
+    while !stream.reader.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let Ok(Heard { bytes, cut }) = stream.heard.lock().map(|mut heard| std::mem::take(&mut *heard))
+    else { return (String::new(), true) };
+    let said = String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+    if !cut {
+        return (said, false);
+    }
+    // From the next whole line. The end of one can read as a line of its own.
+    let whole = said.split_once('\n').map_or("", |(_, rest)| rest);
+    (format!("[the start of this output was not kept]\n{whole}"), true)
+}
+
 /// Run untrusted test code in a new process group, and kill the whole group on timeout.
 ///
 /// A new session, so the kill reaches every child the suite spawned. A suite that starts a
@@ -74,7 +158,7 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
                      timeout_seconds: f64) -> Finished {
     let Some((program, args)) = command.split_first() else {
         return Finished { status: TIMED_OUT, stdout: String::new(),
-                          stderr: "no command to run".into(),
+                          stderr: "no command to run".into(), cut: false,
                           isolation: Isolation::Grouped };
     };
     // Resolve PATHEXT on Windows, then let Command::new wrap `.cmd` itself. A second
@@ -98,49 +182,49 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
         // reads this as a run that produced nothing, which is what happened.
         Err(error) => {
             return Finished { status: -1, stdout: String::new(),
-                              stderr: error.to_string(), isolation }
+                              stderr: error.to_string(), cut: false, isolation }
         }
     };
 
-    let pid = child.id();
-    let deadline = std::time::Instant::now()
-        + std::time::Duration::from_secs_f64(timeout_seconds.max(0.0));
+    let stdout = listen(child.stdout.take());
+    let stderr = listen(child.stderr.take());
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout_seconds.max(0.0));
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let out = child.wait_with_output().unwrap_or_else(|_| std::process::Output {
-                    status,
-                    stdout: Vec::new(),
-                    stderr: Vec::new(),
-                });
+                let until = deadline.max(Instant::now() + AFTER_THE_KILL);
+                let (stdout, stdout_cut) = said_by(until, &stdout);
+                let (stderr, stderr_cut) = said_by(until, &stderr);
                 return Finished {
                     status: status.code().unwrap_or(-1),
-                    stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                    stdout, stderr,
+                    cut: stdout_cut || stderr_cut,
                     isolation,
                 };
             }
             Ok(None) => {}
             Err(error) => {
                 return Finished { status: -1, stdout: String::new(),
-                                  stderr: error.to_string(), isolation }
+                                  stderr: error.to_string(), cut: false, isolation }
             }
         }
-        if std::time::Instant::now() >= deadline {
-            let reached = kill_process_group(pid, isolation);
-            let out = child.wait_with_output().unwrap_or_else(|_| std::process::Output {
-                status: Default::default(),
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            });
+        if Instant::now() >= deadline {
+            let reached = kill_process_group(child.id(), isolation);
+            // The child itself, whatever became of the rest, so the wait below is short.
+            let _ = child.kill();
+            let _ = child.wait();
+            let until = Instant::now() + AFTER_THE_KILL;
+            let (stdout, stdout_cut) = said_by(until, &stdout);
+            let (stderr, stderr_cut) = said_by(until, &stderr);
             return Finished {
                 status: TIMED_OUT,
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned() + "\ntimed out",
+                stdout,
+                stderr: stderr + "\ntimed out",
+                cut: stdout_cut || stderr_cut,
                 isolation: reached,
             };
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -148,16 +232,16 @@ pub fn run_untrusted(command: &[String], cwd: &Path, env: &[(String, String)],
 /// reaches the children it spawned.
 ///
 /// A VALUE both halves of the pair return, rather than a side effect one half performs and
-/// the other silently skips. On Windows there is no process group in this sense and
-/// nothing can be done about it, which is a real limit of a binary that now executes a
-/// client's code: a suite that spawns a database and hangs leaves it running. A caller that
-/// cannot tell an isolated run from an unisolated one cannot disclose that, and this
-/// instrument's whole argument is that an unstated limit is worse than a stated one.
+/// the other silently skips. On Windows there is no process group in this sense, so the
+/// process tree is ended instead, and a tree is not a group: a process whose parent has
+/// already exited is not in it. A caller that cannot tell an isolated run from an unisolated
+/// one cannot disclose that, and this instrument's whole argument is that an unstated limit
+/// is worse than a stated one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Isolation {
     /// The run has its own process group, so the kill reaches everything it started.
     Grouped,
-    /// This platform has no process group to put it in. Children outlive the kill.
+    /// This platform has no process group to put it in. A child can outlive the kill.
     NotAvailable,
 }
 
@@ -168,7 +252,7 @@ impl Isolation {
         match self {
             Isolation::Grouped => "",
             Isolation::NotAvailable =>
-                concat!(" This platform has no process group, so any process",
+                concat!(" This platform has no process group, so a process",
                         " the suite started may still be running."),
         }
     }
@@ -236,10 +320,22 @@ fn kill_process_group(pid: u32, isolation: Isolation) -> Isolation {
     isolation
 }
 
-/// Nothing to kill the group with, because there is no group. The child itself is already
-/// being waited on; what this cannot do is reach its children, and it says so.
+/// `taskkill /T` walks the tree down from the process id, which is what the reference does
+/// here. Named by its full path, so a suite's own directory cannot supply a different one.
+///
+/// The answer stays `NotAvailable` when it works. The walk follows live parents, so a
+/// process whose parent has exited is missed, and a reader is still owed that.
+///
+/// This did nothing until 2026-12-25: a suite that hung on Windows was never stopped, and
+/// the "timeout" waited for it to finish by itself.
 #[cfg(not(unix))]
-fn kill_process_group(_pid: u32, isolation: Isolation) -> Isolation {
+fn kill_process_group(pid: u32, isolation: Isolation) -> Isolation {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let _ = Command::new(Path::new(&root).join("System32").join("taskkill.exe"))
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     isolation
 }
 
@@ -310,10 +406,78 @@ mod tests {
 
     #[test]
     fn a_suite_that_hangs_is_killed_and_reports_the_timeout_status() {
+        let started = std::time::Instant::now();
         let run = run_untrusted(
             &["sh".into(), "-c".into(), "sleep 30".into()], Path::new("."), &[], 0.5);
         assert_eq!(run.status, TIMED_OUT);
         assert!(run.stderr.contains("timed out"));
+        // The status alone passed on Windows while the suite ran its full 30 seconds.
+        assert!(started.elapsed().as_secs() < 20, "the suite was waited out, not stopped");
+    }
+
+    #[test]
+    fn a_suite_that_says_more_than_a_pipe_holds_still_finishes() {
+        // Three megabytes, because a writer on Linux may raise its pipe to one.
+        let run = run_untrusted(
+            &["sh".into(), "-c".into(), "head -c 3000000 /dev/zero; echo err >&2".into()],
+            Path::new("."), &[], 20.0);
+        assert_eq!(run.status, 0, "{}", run.stderr);
+        assert_eq!(run.stdout.len(), 3_000_000);
+        assert!(run.stderr.contains("err"));
+    }
+
+    /// A stream that is interrupted, waits to be looked at, and then says its last words.
+    struct Pausing {
+        reached: std::sync::mpsc::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+        reads: usize,
+    }
+
+    impl Read for Pausing {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            match self.reads {
+                1 => {
+                    self.reached.send(()).unwrap();
+                    self.resume.recv().unwrap();
+                    Err(ErrorKind::Interrupted.into())
+                }
+                2 => (&b"10 passed\nthe summary\n"[..]).read(into),
+                _ => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn a_suite_that_never_stops_printing_does_not_fill_the_memory() {
+        let (reached, paused) = std::sync::mpsc::channel();
+        let (go_on, resume) = std::sync::mpsc::channel();
+        let printed = std::io::repeat(b'x').take(5 * KEPT as u64)
+            .chain(Pausing { reached, resume, reads: 0 });
+        let stream = listen(Some(printed));
+        paused.recv().unwrap();
+        // While it is still printing, which is when the memory would fill.
+        let held = stream.heard.lock().unwrap().bytes.capacity();
+        assert!(held <= 4 * KEPT, "{held} bytes were held");
+        go_on.send(()).unwrap();
+        // The line that was cut in half goes with the rest: `10 passed` could read as nought.
+        assert_eq!(said_by(Instant::now() + Duration::from_secs(60), &stream),
+                   ("[the start of this output was not kept]\nthe summary\n".to_string(), true));
+    }
+
+    #[test]
+    fn a_process_the_kill_missed_does_not_hold_the_run_open() {
+        // `setsid` takes the child out of the group, and it keeps the suite's stdout.
+        let started = std::time::Instant::now();
+        let run = run_untrusted(
+            &["sh".into(), "-c".into(),
+              "echo said; head -c 20000 /dev/zero >&2; setsid sleep 25 & sleep 30".into()],
+            Path::new("."), &[], 1.0);
+        assert_eq!(run.status, TIMED_OUT);
+        // Both streams, whole: waiting on the first must not cost the second.
+        assert!(run.stdout.contains("said"), "what it said before the kill is kept");
+        assert!(run.stderr.len() > 20_000, "{} bytes of stderr", run.stderr.len());
+        assert!(started.elapsed().as_secs() < 20, "a survivor was waited out");
     }
 
     #[test]
@@ -325,7 +489,9 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let marker = dir.join("survivor");
         let _ = std::fs::remove_file(&marker);
-        let script = format!("(sleep 2; touch {}) & sleep 30", marker.display());
+        // Quoted, because `sh` eats the backslashes of a Windows path and the marker was then
+        // written somewhere this test never looked.
+        let script = format!("(sleep 2; touch '{}') & sleep 30", marker.display());
         let run = run_untrusted(&["sh".into(), "-c".into(), script], &dir, &[], 0.5);
         assert_eq!(run.status, TIMED_OUT);
         std::thread::sleep(std::time::Duration::from_millis(3000));

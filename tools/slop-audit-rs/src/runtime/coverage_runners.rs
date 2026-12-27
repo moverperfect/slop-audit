@@ -88,6 +88,10 @@ pub fn go_coverage(repo: &Path, timeout_seconds: f64, toolchain: &str) -> Readin
         return not_measured(format!("coverage produced no data (go test exit {}): {}",
                                     run.status, first_line(&output)));
     }
+    if run.cut {
+        let _ = std::fs::remove_dir_all(&scratch);
+        return not_measured(format!("the suite {}; coverage not measured", crate::runtime::CUT));
+    }
     if !ran_tests(runner, &output) {
         let _ = std::fs::remove_dir_all(&scratch);
         return not_measured(format!(

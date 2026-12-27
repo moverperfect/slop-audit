@@ -7,7 +7,7 @@
 //! drive is refused with that runner named.
 
 use super::determinism::{not_measured, tally, Attempt, Reading, RunWords};
-use super::runners::{command_for, first_line, which};
+use super::runners::{command_for, first_line, unknown_from, which};
 use crate::runtime::{run_untrusted, TIMED_OUT};
 use std::path::Path;
 
@@ -134,6 +134,7 @@ pub fn js_determinism(repo: &Path, runs: usize, timeout_seconds: f64,
             status: finished.status,
             isolation: finished.isolation,
             ran_tests: ran,
+            cut: unknown_from(finished.cut, ran, &[]),
             summary: first_line(&output),
             why_it_did_not_run: format!("{name} reported no tests under {runtime}"),
         }
