@@ -13,8 +13,9 @@ Methodology version: [v0]
 Source paper: Wasserman 2026 (https://doi.org/10.5281/zenodo.19355460)
 
 == EXECUTIVE SUMMARY (1 page) ==
-- The slop signal count from Layer 1: X of 17 (or X of 16 if L1.15 is n/a)
-- The Layer 2 pattern classification: [Structured / Mixed / Unstructured]
+- Ownership statement (Section 6.4): "These findings are produced from [Client]'s own repository..."
+- The slop signal count from Layer 1: X of M measured indicators (M = 20 minus any n/a indicators)
+- The Layer 1 pattern classification: [Structured / Mixed / Unstructured]
 - Dimensions present: X of N
 - Dimensions partial: X of N
 - Dimensions absent: X of N
@@ -22,7 +23,7 @@ Source paper: Wasserman 2026 (https://doi.org/10.5281/zenodo.19355460)
 - The three most consequential absences (one sentence each)
 - The single recommended next step (one sentence)
 
-Note on *not applicable* scores. Dimension 4.18 (UX from code) scores *Not applicable* on systems with no user-facing interface (pure backend services, batch jobs, library code). Future dimensions may also introduce *Not applicable* for similar reasons. When a dimension is *Not applicable*, it is recorded distinctly in Part II with a one-sentence justification and is removed from the denominator of the dimension counts above (so that a backend-only codebase is not penalized for having no UI to score). The total dimension count N is therefore 18 minus the *Not applicable* count.
+Note on *not applicable* scores. Dimensions such as 4.4 (Multi-tenancy on single-tenant systems), 4.8 (Caching when no cache exists), 4.9 (Notifications when none exist), and 4.18 (UX from code on headless backend services, batch jobs, or libraries) score *Not applicable* when the capability is absent by architectural scope rather than by omission. When a dimension is *Not applicable*, it is recorded distinctly in Part II with a one-sentence justification and is removed from the denominator of the dimension counts above. The total dimension count N is therefore 18 minus the *Not applicable* count.
 
 == PART I. QUANTITATIVE PANEL (1 page) ==
 [The Layer 1 panel from Section 3.3]
@@ -38,19 +39,20 @@ For each of the 18 dimensions:
   - Justification (if not applicable, one sentence explaining why the dimension does not apply to this codebase)
 
 == PART III. FLAGGED FOR PHASE 1 FOLLOW-UP (1-3 pages) ==
-Architectural pattern observations that warrant deeper Layer 3 review during a Phase 1 engagement. Recorded as observations only; not scored, not used to influence Layer 2 dimension scores. Each observation includes:
+Architectural pattern observations that warrant deeper Layer 4 synthesis during a Phase 1 engagement. Recorded as observations only; not scored, not used to influence Layer 2 or Layer 3 dimension scores. Each observation includes:
   - Pattern observed
   - Files where observed
   - Why it warrants Phase 1 attention
   - Honest Code principle (or contract testing principle) it implicates
 
 == PART IV. METHODOLOGY NOTES (1 page) ==
-- Date range assessed
-- Branch assessed
-- Total LOC in scope
-- Total commits in date range
-- Limitations encountered (if any)
-- Methodology version and document reference
+- Branch and pinned commit SHA assessed
+- Date range assessed (or full history)
+- Layer 1 tool and exact version (e.g., slop-audit-l1 v1.0.0 or slop-audit-rs built from commit SHA)
+- Confirmation that optional L1.21 (Honest Code conformity) was excluded from general audit scope
+- Total LOC in scope and total commits in date range
+- Runtime limitations and n/a failure classes encountered (OURS / HOST / PROJECT, Pass 0 baseline status, L1.20 repeat-ordering method)
+- Methodology version and commit hash
 
 == APPENDIX. EVIDENCE EXCERPTS (variable) ==
 Per-dimension evidence files quoted in full, with file paths, line numbers, and one-sentence captions. This appendix is what makes the report non-disputable: every score is backed by code the client can inspect themselves.
@@ -183,7 +185,7 @@ Approximately 2 hours on Day 5 for an experienced assessor who has already produ
 5. Write the reasoning paragraph using the published threshold for the control as the comparison point
 6. Verify Part II (controls not evaluated) covers everything the client's SOC 2 scope includes that the methodology cannot inspect
 
-**The 2-hour budget assumes the appendix mapping table already exists.** Building the mapping table the first time takes longer (approximately 4–6 hours for an L3 assessor working through Section 4 dimension by dimension and matching each to the relevant TSC control references). Once built, the mapping table is reused across all subsequent engagements with no re-derivation.
+**The 2-hour budget assumes the appendix mapping table already exists.** Building the mapping table the first time takes longer (approximately 4–6 hours for a Rung 3 Certified Honest Lead working through Section 4 dimension by dimension and matching each to the relevant TSC control references). Once built, the mapping table is reused across all subsequent engagements with no re-derivation.
 
 #### 6.3.5 What the SOC 2 deliverable does NOT do
 

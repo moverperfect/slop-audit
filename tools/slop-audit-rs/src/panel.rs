@@ -17,6 +17,43 @@ use std::path::Path;
 const SUITE_TIMEOUT_SECONDS: f64 = 300.0;
 const DETERMINISM_RUNS: usize = 5;
 
+/// Compute one indicator, say on stderr that it started and what it cost, and file it.
+///
+/// THE ONLY WAY A ROW ENTERS THE PANEL, which is the point. Before this, each indicator was
+/// its own `panel.push` line, so announcing one was a thing an author remembered to do rather
+/// than a thing the shape required, and no author ever did.
+///
+/// What that cost in large batch audits: long-running jobs timed out after writing only
+/// "installed" and printing nothing until killed, leaving nobody able to tell which
+/// indicator had eaten the time, because every number this binary computes is written at the
+/// end in one panel and a run that never reaches the end leaves nothing behind.
+///
+/// So the progress line is not a convenience. An audit that cannot say what it is doing
+/// cannot tell a user how long to wait, and it cannot tell its own authors where its time
+/// goes.
+///
+/// It writes to stderr, never stdout, because stdout carries the panel a caller parses.
+fn record(panel: &mut Vec<Indicator>, code: &str, compute: impl FnOnce() -> Indicator) {
+    let started = std::time::Instant::now();
+    eprintln!("[slop-audit] {code} started");
+    let row = compute();
+    eprintln!("[slop-audit] {code} took {:.1}s", started.elapsed().as_secs_f64());
+    panel.push(row);
+}
+
+/// The same, for the one reading that answers with several rows at once.
+///
+/// `git_ratios` walks the history once and returns L1.1 through L1.8 from that single walk,
+/// so it is one measure with eight rows rather than eight measures. Splitting it to fit
+/// `record` would walk the history eight times to make the progress output prettier.
+fn record_many(panel: &mut Vec<Indicator>, code: &str, compute: impl FnOnce() -> Vec<Indicator>) {
+    let started = std::time::Instant::now();
+    eprintln!("[slop-audit] {code} started");
+    let rows = compute();
+    eprintln!("[slop-audit] {code} took {:.1}s, {} rows", started.elapsed().as_secs_f64(), rows.len());
+    panel.extend(rows);
+}
+
 /// L1.20 for whichever language this repository is.
 ///
 /// EXECUTES THE AUDITED PROJECT'S CODE, by the decision of 2026-09-21. Three rows read
@@ -142,51 +179,53 @@ fn toolchain_name(repo: &Path, language: &str) -> String {
 /// Every indicator this binary computes, before reconciliation against the canonical set.
 fn measured(repo: &Path, language: &str, exec_tests: bool) -> Vec<Indicator> {
     let mut panel = Vec::new();
-    panel.extend(indicators::git_ratios::analyze(repo)); // L1.1 - L1.8
-    panel.push(indicators::config_presence::present_at(
-        repo, &indicators::config_presence::PRECOMMIT)); // L1.9
-    panel.push(indicators::config_presence::l1_10(repo)); // L1.10
-    panel.push(indicators::config_presence::present_at(
-        repo, &indicators::config_presence::CONTAINER)); // L1.11
+    record_many(&mut panel, "L1.1-L1.8", || indicators::git_ratios::analyze(repo));
+    record(&mut panel, "L1.9", || indicators::config_presence::present_at(
+        repo, &indicators::config_presence::PRECOMMIT));
+    record(&mut panel, "L1.10", || indicators::config_presence::l1_10(repo));
+    record(&mut panel, "L1.11", || indicators::config_presence::present_at(
+        repo, &indicators::config_presence::CONTAINER));
     // L1.12. Dead code: a statement after a terminator, which is decidable from syntax
     // alone, and a definition nothing in the repository names, which is decidable only where
     // nothing can reach the name by a route a syntactic scan cannot follow.
-    panel.push(indicators::dead_code::analyze(repo, language));
+    record(&mut panel, "L1.12", || indicators::dead_code::analyze(repo, language));
     // L1.13. Near-duplicate code, measured here rather than shelled out to a tool nobody
     // has: the reference used to call one, and it was installed on no machine that ever ran
     // the panel, so this column reported n/a on every repository ever measured.
-    panel.push(indicators::duplication::analyze(repo, language));
+    record(&mut panel, "L1.13", || indicators::duplication::analyze(repo, language));
     // L1.14. Committed credentials, over the files git tracks. Every rule is a regular
     // expression over the file's text, so a file counted as scanned WAS scanned end to end,
     // and a scan that opened no file refuses rather than reporting a clean bill of health.
-    panel.push(indicators::secret_scan::analyze(repo, language));
-    panel.push(indicators::type_escapes::analyze(repo, language)); // L1.15
-    panel.push(indicators::whitespace::analyze(repo)); // L1.16
-    panel.push(indicators::god_files::analyze(repo)); // L1.17 (all languages)
+    record(&mut panel, "L1.14", || indicators::secret_scan::analyze(repo, language));
+    record(&mut panel, "L1.15", || indicators::type_escapes::analyze(repo, language));
+    record(&mut panel, "L1.16", || indicators::whitespace::analyze(repo));
+    record(&mut panel, "L1.17", || indicators::god_files::analyze(repo)); // all languages
     // L1.18. The mutable-state ratio, which reads the classifier below it for the bound:
     // state whose reaching set L1.18b could bound does not count toward the ratio.
-    panel.push(indicators::mutable_state::analyze(repo, language));
+    record(&mut panel, "L1.18", || indicators::mutable_state::analyze(repo, language));
     // L1.18b. The finite-testability verdict distribution. It reads no tool and runs
     // nothing: every number comes from the parse trees the census already walks.
-    let state = crate::state::bounds::classify(repo, language);
-    panel.push(Indicator {
-        code: "L1.18b".into(),
-        label: "finite-testability".into(),
-        value: crate::state::bounds::value_of(&state),
-        band: state.band.clone(),
-        details: state.details.clone(),
+    record(&mut panel, "L1.18b", || {
+        let state = crate::state::bounds::classify(repo, language);
+        Indicator {
+            code: "L1.18b".into(),
+            label: "finite-testability".into(),
+            value: crate::state::bounds::value_of(&state),
+            band: state.band.clone(),
+            details: state.details.clone(),
+        }
     });
     // thread_surface, additive: every site where a compiler-enforced thread-safety
     // guarantee is overridden by hand or is simply absent. A fact about the syntax, never a
     // claim that a race exists.
-    panel.push(indicators::thread_surface::analyze(repo, language));
+    record(&mut panel, "thread_surface", || indicators::thread_surface::analyze(repo, language));
     // interleaving_robustness, additive: of the concurrency surface flagged above, which
     // files no model checker touches. It reads the surface meter's own refusal rather than
     // inheriting a clean verdict from a reading that never happened.
-    panel.push(indicators::interleaving::analyze(repo, language));
+    record(&mut panel, "interleaving_robustness", || indicators::interleaving::analyze(repo, language));
     // path_cover, additive: the fewest end-to-end runs that walk every branch.
-    panel.push(indicators::path_cover::analyze(repo, language));
-    panel.push(indicators::absolute_paths::analyze(repo)); // additive
+    record(&mut panel, "path_cover", || indicators::path_cover::analyze(repo, language));
+    record(&mut panel, "absolute_paths", || indicators::absolute_paths::analyze(repo)); // additive
 
     // NOTHING ABOVE THIS LINE RUNS THE AUDITED PROJECT'S CODE, and nothing below it reads
     // the source. The order is the fix for a defect the executing corpus found on
@@ -205,27 +244,29 @@ fn measured(repo: &Path, language: &str, exec_tests: bool) -> Vec<Indicator> {
     // otherwise. The details line says which was taken, because a share of decisions REACHED
     // and a count of decisions FOUND are different numbers and a reader given one cannot
     // tell which.
-    panel.push(decision_space_row(repo, language, exec_tests));
+    record(&mut panel, "L1.19", || decision_space_row(repo, language, exec_tests));
     // L1.20, which RUNS the audited project's suite.
     //
     // A row is pushed either way, and the two reasons are DIFFERENT. A caller that
     // declined to run tests is not the same fact as a harness that cannot, and letting the
     // declined case fall through to the canonical reason would have said "not ported yet"
     // about an indicator that is ported and was simply not asked for.
-    let reading = if exec_tests {
-        test_determinism(repo, language)
-    } else {
-        // The reference's own words for the same refusal, so the two panels agree. A
-        // clearer sentence is a change to make in the reference first.
-        Reading { value: "not run".into(), band: "n/a".into(),
-                  details: "test execution disabled".into() }
-    };
-    panel.push(Indicator {
-        code: "L1.20".into(),
-        label: "test-determinism".into(),
-        value: reading.value,
-        band: reading.band,
-        details: reading.details,
+    record(&mut panel, "L1.20", || {
+        let reading = if exec_tests {
+            test_determinism(repo, language)
+        } else {
+            // The reference's own words for the same refusal, so the two panels agree. A
+            // clearer sentence is a change to make in the reference first.
+            Reading { value: "not run".into(), band: "n/a".into(),
+                      details: "test execution disabled".into() }
+        };
+        Indicator {
+            code: "L1.20".into(),
+            label: "test-determinism".into(),
+            value: reading.value,
+            band: reading.band,
+            details: reading.details,
+        }
     });
     panel
 }
@@ -238,6 +279,32 @@ pub fn analyze(repo: &Path, language: &str, exec_tests: bool) -> Vec<Indicator> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A measure that reports nothing while it runs leaves a twelve-hour audit a seven-line log.
+    ///
+    /// THE DEFECT, observed in large batch audits: long-running jobs timed out after writing
+    /// only "installed" and printing nothing until killed, so nobody could say which indicator
+    /// took the time.
+    ///
+    /// This asserts the shape rather than one run of it. `record` and `record_many` are the
+    /// only ways a row enters the panel, so an indicator that does not announce itself cannot
+    /// be written. The fix was fifteen call sites; the sixteenth is the one nobody will
+    /// remember, and a bare `panel.push` inside `measured` is that defect returning.
+    #[test]
+    fn no_indicator_can_be_filed_without_going_through_the_recorder() {
+        let source = include_str!("panel.rs");
+        let builder = source
+            .split("fn measured(repo: &Path, language: &str, exec_tests: bool)").nth(1)
+            .expect("the builder is no longer named `measured`")
+            .split("\nfn ").next().unwrap();
+        for (number, line) in builder.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            assert!(!code.contains("panel.push") && !code.contains("panel.extend"),
+                    "line {} of the builder files a row without announcing it: {}",
+                    number + 1, line.trim());
+        }
+        assert!(builder.contains("record(&mut panel,"), "the builder no longer records anything");
+    }
 
     /// The defect, at the level a consumer meets it. On a real repository the printed panel
     /// must carry every canonical code. Before the fix it carried 15 of 22 and said nothing

@@ -1,6 +1,18 @@
 # Changelog — slop-audit-l1
 
-This is the Python reference implementation. It is versioned separately from the Slop Audit methodology, which is still a v0 frame draft: `spec/00-frontmatter.md` says so, and `spec/dimensions/README.md` records that the eighteen-dimension catalog is a stub. A 1.0 here is a promise about this instrument, not about the standard it implements.
+This is the Python reference implementation. It is versioned separately from the Slop Audit methodology, which is still a v0 draft (all eighteen dimension entries in `spec/dimensions/` are drafted and awaiting calibration). A 1.0 here is a promise about this instrument, not about the standard it implements.
+
+## Unreleased (post-1.0.0)
+
+- **Added `L1.18p` (promiscuous state mutation):** Measures classes holding mutable fields with ≥2 public mutators across Java, C#, TypeScript, and Python (refuses the other five languages by name).
+- **Expanded `L1.21` (`--honest-code`) to 22 clauses with zero Python-AST-only clauses:** 18 multi-language tree-sitter clauses across all 9 languages, 2 browser text clauses (`js`/`html`/`ts`), 1 whole-repository clause, and 1 undecidable clause.
+- **Major multi-language runtime harness upgrades (`L1.19` and `L1.20`):**
+  - **Java:** Added Gradle (Jupiter + JUnit 4 vintage replay), Ant, Bazel, and make+jtreg support, harness-supplied JaCoCo `0.8.16` agent injection, and multi-JDK step-down (`JAVA_8_HOME`..`JAVA_26_HOME`).
+  - **C#:** Added harness-supplied Coverlet (collector + console driver), Microsoft.Testing.Platform (MTP) support, multi-SDK probing, and per-project fallback.
+  - **JS / TypeScript:** Added monorepo manifest-tree discovery, `fnm`/`nvm` Node version resolution, native Vitest (`--coverage.reportOnFailure`) and Jest V8 preference, Jest custom sequencer, and `node --test` shuffling.
+  - **Python:** Added `--continue-on-collection-errors`, symptom-gated arg/import-mode repair, and workspace/folder fallback collection.
+  - **C:** Added best-effort `Makefile` (`test`/`check`) + `gcov`/`lcov` line coverage for `L1.19`.
+- **Reliability & CLI additions:** Disambiguated child exit code `124` from harness timeouts (`1124`); added git commit build stamp in `--version` (`1.0.0+g<sha>`); added `--facets`, `--prove-facet`, `--call-map`, `--node-for`, `--workers`, `--cargo-arg`, and `--race`; raised `report.SILENCE_FLOOR` to `0.52` (52%).
 
 ## 1.0.0
 
@@ -12,7 +24,7 @@ The first release that promises a stable surface.
 
 **What is not covered by the promise.** The prose in reports and cards, which is written for a person and will keep improving. The `research/candidates/` directory, which is candidate work by definition. Anything behind `--prove`, which calls a model and is opt-in.
 
-**What this version can and cannot read.** Twenty-six indicators across nine languages. The L1.21 Honest Code assessment carries nineteen clauses; ten read every language the node vocabulary covers, two read the file's text, and nine still read Python's own parser and report `unreadable` with a reason on any other language. That count is published per file rather than assumed, so a share is always over the clauses that actually read the file.
+**What this version could and could not read at 1.0.0.** Twenty-five indicators across nine languages. At 1.0.0, the opt-in `L1.21` Honest Code assessment carried nineteen initial clauses (later expanded to 22 multi-language clauses above), reporting `unreadable` with a reason wherever a clause could not read a file so shares were always computed over readable clauses only.
 
 **Known, measured, and open.** Run against itself, the package holds 855 of 868 clause-readings, or 98.5%. Every failure is clause 4, I/O below the boundary, at 21 sites in 13 of 62 modules. They are listed by running the tool on itself and are not suppressed.
 
