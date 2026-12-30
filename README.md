@@ -4,8 +4,8 @@
 
 This is [moverperfect/slop-audit](https://github.com/moverperfect/slop-audit), maintained by
 moverperfect. It is a fork of [openhonest/slop-audit](https://github.com/openhonest/slop-audit),
-started at commit `81a4200` and synced through `a2fde4a`. Apart from this section, the README is
-upstream's, unchanged.
+started at commit `81a4200` and synced through `f02db4a`. Apart from this section, the README is
+upstream's, with L1.18p marked ported where upstream still lists it as a gap.
 
 **Why it exists.** The Python reference analyzer (`tools/l1_analyzer`) gave wrong or missing
 readings on a TypeScript web application audited on Windows. Some readings failed to run at all,
@@ -115,12 +115,14 @@ One self-contained file. No interpreter, no install, no network, and no shipped 
 ```bash
 git clone https://github.com/openhonest/slop-audit && cd slop-audit/tools/slop-audit-rs
 cargo build --release
-./target/release/slop-audit-rs /path/to/repo
+./target/release/slop-audit-rs /path/to/repo              # full 25-row panel (executes target tests by default)
+./target/release/slop-audit-rs /path/to/repo --no-exec    # static + git panel only
+./target/release/slop-audit-rs /path/to/repo --tsv        # tab-separated output
 ```
 
-The primary language is detected from the repo's file counts. Override it with `--lang`, which takes `python`, `rust`, `c`, `java`, `typescript`, `csharp`, `javascript`, `ruby` or `go`. Add `--tsv` for one tab-separated row per indicator.
+The primary language is detected from the repo's file counts. Override it with `--lang`, which takes `python`, `rust`, `c`, `java`, `typescript`, `csharp`, `javascript`, `ruby` or `go`. Use `--no-exec` to skip running the target repository's test suite, `--tsv` for one tab-separated row per indicator, and `--version` to print the crate version. Per-indicator progress timing prints to `stderr`, keeping `stdout` clean for piping.
 
-**Build it from the repository above.** There is no binary to download today. [`.github/workflows/release.yml`](.github/workflows/release.yml) cross-builds a static Linux binary, a Windows binary and a macOS binary on a tagged release, attaches them with a `SHA256SUMS`, and fails the release if the Linux and macOS panels disagree by one byte. No tag has run it yet, so the releases page carries no binaries and sending you there would waste your time.
+**Download a prebuilt binary or build from source.** [GitHub Releases (`v0.3.0`)](https://github.com/openhonest/slop-audit/releases/tag/v0.3.0) attaches prebuilt macOS (`arm64`), static Linux (`x86_64` musl), and Windows (`x86_64`) binaries with `SHA256SUMS` via [`.github/workflows/release.yml`](.github/workflows/release.yml), verifying byte-identical output between Linux and macOS. *(Note: the older `v0.2.0` release from `2026-08-14` carried only 16 static rows—use `v0.3.0` or newer.)* See [tools/slop-audit-rs/SLOP-AUDIT-RUST-GUIDE.md](tools/slop-audit-rs/SLOP-AUDIT-RUST-GUIDE.md) for the full colleague audit walkthrough and [spec/05b-live-execution-playbook.md](spec/05b-live-execution-playbook.md) for per-language runtime recipes.
 
 ### 2. Docker
 
@@ -134,9 +136,9 @@ docker run --rm -v "/path/to/repo:/repo:ro" slop-audit
 
 ### 3. The Python reference
 
-**Version 1.0.0.** The tool is versioned separately from the methodology, and only the tool is at 1.0. The flags, the `--format json` document, and the exit codes are stable from here; see [`tools/l1_analyzer/CHANGELOG.md`](tools/l1_analyzer/CHANGELOG.md) for what that covers and what it does not. The methodology itself is still a v0 frame draft: the eighteen-dimension catalog in `spec/dimensions/` is a stub, which its own README says.
+**Version 1.0.0.** The tool is versioned separately from the methodology, and only the tool is at 1.0. The flags, the `--format json` document, and the exit codes are stable from here; see [`tools/l1_analyzer/CHANGELOG.md`](tools/l1_analyzer/CHANGELOG.md) for what that covers and what it does not. The methodology itself is still a v0 draft: all eighteen dimension entries in `spec/dimensions/` are drafted (~3,000+ lines) and awaiting substantive calibration.
 
-The canonical instrument. It computes every indicator the portable binary does, plus the finite-testability analysis (L1.18, L1.18b), the runtime indicators (L1.19 coverage, L1.20 determinism), the additive thread-surface and path-cover checks, and the opt-in prove loops.
+The canonical instrument. It computes every indicator the portable binary does, plus scorecard grading (`A`–`F`), `--format json`, `--since`/`--until` date filtering, `--timeout`, the opt-in `L1.21` Honest Code check, the opt-in prove loops, and the expanded multi-language runtime harnesses (Gradle/Ant/Bazel/jtreg + supplied JaCoCo in Java, supplied Coverlet + Microsoft.Testing.Platform in C#, workspace monorepos + `node --test` + Vitest `--coverage.reportOnFailure` in JS/TS, and collection/workspace repair in Python).
 
 ```bash
 cd tools/l1_analyzer
@@ -157,7 +159,7 @@ uv run slop-audit-l1 --honest-code path/to/file.py [more files ...]
 uv run slop-audit-l1 path/to/repo --honest-code-clauses    # the per-clause panel
 ```
 
-**It holds your code to the Honest Code and Honest Framework standards, not to a general one.** Nineteen clauses, one for each principle: no classes holding only data, no methods that should be free functions, I/O only at the boundary, no swallowed exceptions, no implicit defaults, no dispatch table left open, and the rest. Those are opinions about how software should be built, and the two standards state them. Every other indicator in this repository grades a stranger's codebase against a published band and hedges where it cannot decide. This one does not hedge, because nobody meets it who has not chosen it.
+**It holds your code to the Honest Code and Honest Framework standards, not to a general one.** Twenty-two clauses (`L1.21.1`–`L1.21.22`), one per principle: no classes holding only data, no methods that should be free functions, I/O only at the boundary, no swallowed exceptions, no implicit defaults, no dispatch table left open, and the rest. Those are opinions about how software should be built, and the two standards state them. Every other indicator in this repository grades a stranger's codebase against a published band and hedges where it cannot decide. This one does not hedge, because nobody meets it who has not chosen it.
 
 **So it is deliberately harsh, and it fails.** A violation exits non-zero in every output format, which makes it usable as a commit hook or a build step. Clause 1 will tell you that two three-line functions differing by one word are two rows of a table you wrote as code. That is the standard, stated plainly, and it is the reason this is opt-in.
 
@@ -167,23 +169,25 @@ uv run slop-audit-l1 path/to/repo --honest-code-clauses    # the per-clause pane
 
 **Where you disagree, say so in the file.** A comment `# honest-code-allow: L1.21.N - <your reason>` withholds one finding, and the reason is required. Withheld findings are still reported, separately, so a reader can audit the reasons instead of discovering silence.
 
-**What it can read.** Eight of the nineteen clauses read all nine languages. Two read the file's text. The remaining nine read Python only and report `unreadable` with a reason on anything else, so a score is always over the clauses that actually read your file, never over nineteen.
+**What it can read.** Eighteen of the twenty-two clauses read all nine languages via `tree-sitter`. Two read browser-side file text (`js`/`html`/`ts`), one reads the whole repository across all nine languages, and one is undecidable (`nothing`). Zero clauses are Python-only; every score is always computed over the clauses that actually read your file.
 
 ### What each one measures today
 
-The two tools measure the same set, so the table below carries no exceptions. The count of Layer 1 indicators is stated once, in the catalog at `spec/03-layer1-indicators.md`, and nothing repeats it here.
+The portable Rust binary built from `main` emits **26 canonical rows** matching the Python reference on static and git analysis, while the canonical Python reference adds opt-in `L1.21`, prove loops, scorecard grading, and expanded multi-language live-execution harnesses. The count of Layer 1 indicators is stated once in `spec/03-layer1-indicators.md`.
 
-| | Portable binary | Python reference |
+| | Portable binary (`main`) | Python reference (`slop-audit-l1`) |
 |---|---|---|
-| L1.1 to L1.11 git history and config | yes | yes |
+| L1.1 to L1.11 git history and config | yes (full history) | yes (supports `--since`/`--until`) |
 | L1.12 dead code, L1.13 duplication, L1.14 secrets | yes | yes |
-| L1.15, L1.16, L1.17 source density | yes | yes |
-| L1.18, L1.18b finite testability | yes | yes |
-| L1.19 decision points, statically and at run time | yes | yes |
-| L1.20 test determinism | yes | yes |
+| L1.15, L1.16, L1.17 source density | yes (plain TS parser on `.tsx`) | yes (TSX grammar on `.tsx`) |
+| L1.18, L1.18b finite testability | yes (plain TS parser on `.tsx`) | yes (TSX grammar on `.tsx`) |
+| L1.18p promiscuous state mutation | yes (Java, C#, TS, Python) | yes (Java, C#, TS, Python) |
+| L1.19 decision points, statically and at run time | yes (baseline single-project runners; Maven+JaCoCo only for Java) | yes (expanded runners: Gradle/Ant/Bazel/jtreg, supplied JaCoCo & Coverlet, MTP, monorepo JS, `node --test`, pytest repair) |
+| L1.20 test determinism (5× repeats) | yes (baseline runners) | yes (expanded runners + Pass 0 / order verification) |
 | Additive: absolute paths, thread surface, path cover, interleaving robustness | yes | yes |
+| Opt-in L1.21 Honest Code, scorecard grade (`A`–`F`), `--format json`, prove loops | no | yes |
 
-The portable binary is a certified-equivalent redistribution, not a second opinion. Every indicator is validated equal to the Python reference across thirteen pinned open-source repositories covering all nine languages, and [`.github/workflows/parity.yml`](.github/workflows/parity.yml) fails the build if the two ever disagree. Where they ever differ, the Python instrument is canonical.
+The portable binary is a certified-equivalent static redistribution, validated against the Python reference across pinned open-source repositories covering all nine languages ([`.github/workflows/parity.yml`](.github/workflows/parity.yml)). Where they ever differ — or when auditing complex multi-module/Gradle/monorepo/MTP test suites — the Python instrument is canonical. See [spec/05b-live-execution-playbook.md](spec/05b-live-execution-playbook.md) for detailed per-language live execution recipes.
 
 Requiring `vulture`, `jscpd` and `gitleaks` for three indicators was a defect, not a design, and it cost the instrument a whole indicator: L1.13 returned `n/a` on every repository this methodology had measured, because jscpd was installed on none of the machines that ran it, and `n/a` is excluded from both halves of the slop-signal fraction. All three are native in the Python reference as of 2026-08-19, and the canon defines each as an algorithm rather than as a tool invocation. Neither tool asks you to install anything for them.
 
@@ -226,29 +230,38 @@ thread-safety guarantee.
 
 Every row carries the compliance clause it feeds, because the point of a Layer 1 number is the evidence it becomes.
 
-The portable binary prints the raw panel instead, one line per indicator, bands and all. The same repository:
+The portable binary built from `main` prints the raw 25-row panel instead, one line per canonical indicator, bands and all (shown here on `tools/slop-audit-rs` with `--no-exec`):
 
 ```
-primary language: python
-L1.1      doc-only-commits         9.5          Not Healthy
-L1.2      code-only-commits        57.1         Healthy
-L1.3      mixed-commits            31.0         Healthy
-L1.4      doc-line-ratio           24.2         Not Healthy  7051 doc / 29190 total lines added
-L1.5      delete-add-ratio         11.0         Slop
-L1.6      net-negative-commits     3.6          Slop
-L1.7      high-delete-commits      17.9         Not Healthy
-L1.8      test-to-prod-ratio       0.52         Healthy      5877 test / 11233 production LOC
-L1.9      pre-commit hooks         present      Healthy
-L1.10     CI/CD pipelines          5            Healthy
-L1.11     containerization         present      Healthy
-L1.15     type-escapes             0.0          Healthy      0 escapes in ~9kLOC
+primary language: rust
+L1.1      doc-only-commits         8.2          Not Healthy  45 doc-only / 551 commits
+L1.2      code-only-commits        43.9         Healthy      242 code-only / 551 commits
+L1.3      mixed-commits            46.3         Healthy      255 mixed doc-and-code / 551 commits
+L1.4      doc-line-ratio           12.4         Not Healthy  27159 doc / 218230 total lines added
+L1.5      delete-add-ratio         30.6         Not Healthy  56709 deleted / 185113 added code lines
+L1.6      net-negative-commits     3.3          Slop         18 net-negative / 551 commits
+L1.7      high-delete-commits      16.7         Not Healthy  92 delete-heavy / 551 commits
+L1.8      test-to-prod-ratio       0.02         Slop         402 test / 24402 production LOC
+L1.9      pre-commit hooks         absent       Slop         no .pre-commit-config.yaml and no .husky directory at the repository root
+L1.10     CI/CD pipelines          0            Slop         no .yml or .yaml workflow files in .github/workflows
+L1.11     containerization         absent       Slop         no Dockerfile and no docker-compose.yml at the repository root
+L1.12     dead-code                0.0          Healthy      0 flagged line(s) of 17281 production rust LOC ...
+L1.13     duplication              14.81        Slop         1511 of 10205 production code lines inside a repeated 50-token window ...
+L1.14     secret-scan              1            Not Healthy  1 distinct secret(s) in 1 occurrence(s) across 114 scanned file(s) ...
+L1.15     type-escapes             n/a          n/a          type-escape density not applicable for rust
 L1.16     trailing-whitespace      0.0          Healthy      0 lines with trailing ws
-L1.17     god-files                0.0          Healthy      0/48 files >1k LOC, 0 >4k LOC
-L1.19     decision-space           1499         n/a          1499 finite decision points across 53 files
+L1.17     god-files                0.0          Healthy      0/89 files >1k LOC, 0 >4k LOC
+L1.18     mutable-state            0.7          Healthy      4/576 functions reference unbounded external mutable state (rust)
+L1.18b    finite-testability       1 neutral / 0 promiscuous / 0 unresolved n/a  finite-testability: ...
+L1.19     decision-space           1517         n/a          1517 finite decision points enumerated across 61 files; coverage not measured (test execution disabled)
+L1.20     test-determinism         not run      n/a          test execution disabled
 abs-paths absolute-paths           0            Healthy      no hardcoded machine-specific absolute paths
+path_cover path-cover              n/a          n/a          path cover not implemented for rust yet (python only)
+thread_surface thread-surface      0 exposed / 0 review / 2 candidate n/a  thread-safety surface: ...
+interleaving_robustness            no exposed surface n/a    no hand-overridden concurrency surface to model
 ```
 
-The L1.19 row was re-measured on 2026-08-17, after the decision-space enumerator was corrected; the rows around it are from the earlier run. The old enumerator counted the unnamed `if` keyword token alongside the `if_statement` node that contains it, so every `if` counted twice, and it missed most switch and match arms. On this tree the old rule gives 3042 and the corrected rule gives 1499. A decision point is now defined as a construct at which control can take more than one path: an `if`, an `elif`, an `unless` or a ternary counts one; an `else` counts nothing, being the other path of the `if` that already counted; each arm of a switch or match counts one, including the default arm, and the container counts nothing.
+A decision point in static `L1.19` is defined as a construct at which control can take more than one path: an `if`, an `elif`, an `unless`, or a ternary counts one; an `else` counts nothing, being the other path of the `if` that already counted; each arm of a switch or match counts one, including the default arm, and the container counts nothing. Running without `--no-exec` replaces the static `L1.19` row with live exercised coverage and executes `L1.20` five times.
 
 ### Five bands come back short of Healthy, and they stay
 
@@ -267,17 +280,20 @@ What would be dishonest is moving the numbers. Writing commits shaped to shift a
 | 0 | [Frontmatter](spec/00-frontmatter.md) | Title, status, confidentiality statement | ~14 |
 | 1 | [Purpose and scope](spec/01-purpose-and-scope.md) | What the audit produces, who runs it, scope of one audit | ~28 |
 | 2 | [Four-layer model](spec/02-four-layer-model.md) | Layer 1 through Layer 4 definitions, composition, why the model exists, Phase 0/Phase 1 boundary | ~135 |
-| 3 | [Layer 1 indicators](spec/03-layer1-indicators.md) | Twenty quantitative indicators (seventeen git-history + three finite-testability), reporting format, automation, limitations | ~314 |
-| 4 | [Dimensions](spec/dimensions/) | The 18 per-dimension entries (Layer 2 + Layer 3 + Layer 4 for each) | ~1,700 |
-| 5 | [Conducting an audit](spec/05-conducting-audit.md) | The 5-day operational walkthrough, prerequisites, common time-budget failures | ~90 |
+| 3 | [Layer 1 indicators](spec/03-layer1-indicators.md) | Twenty quantitative indicators (8 git-history, 3 config, 6 static hygiene/security, 3 finite-testability) plus additive measures, reporting format, automation, limitations | ~425 |
+| 4 | [Compliance frameworks](spec/04-compliance-frameworks.md) | Authoritative mapping claim across six core frameworks and additional cited regimes | ~41 |
+| 4b | [Dimensions](spec/dimensions/) | The 18 per-dimension entries (Layer 2 + Layer 3 + Layer 4 for each) | ~3,030 |
+| 5 | [Conducting an audit](spec/05-conducting-audit.md) | The 5-day operational walkthrough, prerequisites, common time-budget failures | ~120 |
+| 5b | [Live execution playbook](spec/05b-live-execution-playbook.md) | Cross-language live test-execution, coverage, local-service, randomization, and environment-hold recipes (`L1.19`/`L1.20`) | ~175 |
 | 6 | [Slop Report template](spec/06-slop-report-template.md) | Report structure, SOC 2 deliverable extraction, length/tone guidance | ~214 |
 | 7 | [Validation](spec/07-validation.md) | Validation set, cross-rater test, "would the auditor agree" test | ~38 |
 | 8 | [Training](spec/08-training.md) | Curriculum tracks, certification levels, cross-rater calibration, recertification | ~182 |
 | 9 | [TODO and attribution](spec/09-todo-and-attribution.md) | Outstanding work items, source attribution, future extensions backlog | ~95 |
+| — | [Related work](spec/related-work.md) | Relationship to ISO/IEC 25010, CISQ/ISO 5055, and prior literature | ~80 |
 
 ## Dimensions index
 
-Each dimension is a self-contained file in `dimensions/`. An assessor can reference one dimension at a time during an audit.
+Each dimension is a self-contained file in `spec/dimensions/`. An assessor can reference one dimension at a time during an audit.
 
 | # | File | Dimension | Lifecycle category |
 |---|---|---|---|
@@ -309,7 +325,7 @@ Each dimension is a self-contained file in `dimensions/`. An assessor can refere
 | [research/amendments/](research/amendments/) | Every accepted change to a measure definition, dated |
 | [research/candidates/](research/candidates/) | Proposed measures and methods, unapproved until they leave that directory |
 
-The registered studies are not in this repository. The preregistrations, the measurement arms and their data moved to a study repository of their own on 2026-11-30, so that an assessor reproducing a score does not receive the author's answers along with the instrument. Paper A's protocol is public as OSF registration `dbsyg` at <https://osf.io/dbsyg/overview>.
+The registered studies are not in this repository. The preregistrations, the measurement arms and their data moved to a study repository of their own on 2026-11-30, so that an assessor reproducing a score does not receive the author's answers along with the instrument.<!-- DOUBLE-BLIND HOLD (Paper A under review): Paper A's protocol is public as OSF registration `dbsyg` at <https://osf.io/dbsyg/overview>. -->
 
 ## Tools
 
@@ -317,9 +333,10 @@ The methodology is stack-agnostic. A tool here demonstrates how to mechanise par
 
 | Tool | Purpose |
 |---|---|
-| [tools/l1_analyzer/](tools/l1_analyzer/) | **Canonical.** The Python implementation of L1.1 through L1.20, the additive checks (finite-testability classification, thread surface, path cover, absolute paths, interleaving robustness) and the opt-in prove loops, which generate a runnable failing test for an uncovered branch or a concurrency hazard. Git indicators are language-agnostic; source indicators use tree-sitter across nine languages; the runtime indicators execute the target's own suite under the target's own detected runtime. |
-| [tools/slop-audit-rs/](tools/slop-audit-rs/) | The portable redistribution: one static binary per platform with the nine grammars linked in, no interpreter and no shipped `.so`. Ported indicator by indicator and validated equal to the canonical instrument on a repository in each language, with a CI job that fails on any disagreement. Cross-builds to macOS, Linux and Windows. |
+| [tools/l1_analyzer/](tools/l1_analyzer/) | **Canonical.** The Python implementation (`v1.0.0`) of L1.1 through L1.20, `L1.18b`, `L1.18p`, opt-in `L1.21` (22-clause Honest Code conformity), additive checks (`thread_surface`, `path_cover`, `absolute_paths`, `interleaving_robustness`, `coverage_proofs`), and opt-in prove loops. Git indicators are language-agnostic; source indicators use tree-sitter across nine languages; runtime indicators execute the target's own suite across Maven/Gradle/Ant/Bazel/jtreg, VSTest/MTP, Vitest/Jest/Mocha/`node --test`, pytest/unittest, cargo, go test, RSpec/Minitest, and Make/lcov. |
+| [tools/slop-audit-rs/](tools/slop-audit-rs/) | The portable Rust redistribution: one static binary per platform with the nine grammars linked in, no interpreter and no shipped `.so`. Emits 26 canonical rows (`L1.1`–`L1.20`, `L1.18b`, `L1.18p`, and 4 additive checks; excludes opt-in `L1.21`). Cross-builds to macOS, Linux and Windows. See [SLOP-AUDIT-RUST-GUIDE.md](tools/slop-audit-rs/SLOP-AUDIT-RUST-GUIDE.md). |
 | [tools/ui-audit/](tools/ui-audit/) | One example implementation for stacks that use the playground/enhance component pattern. Compares playground controls against the component library's enhance functions and reports dead controls, hidden features, and wiring mismatches. Maps to one aspect of dimension 4.18 (UX from code). |
+| [tools/failure-modes/](tools/failure-modes/) | Diagnostic helpers and failure-mode fixtures supporting Layer 1 analysis. |
 
 ## License
 

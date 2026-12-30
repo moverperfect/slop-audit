@@ -35,7 +35,7 @@ jobs:
       - name: Check the Linux binary is genuinely static
         run: file target/x86_64-unknown-linux-musl/release/slop-audit-rs | grep -q "static-pie"
       - name: Record the Linux panel for the cross-platform diff
-        run: ./target/x86_64-unknown-linux-musl/release/slop-audit-rs "$GITHUB_WORKSPACE" --tsv > panel-linux.tsv
+        run: ./target/x86_64-unknown-linux-musl/release/slop-audit-rs "$GITHUB_WORKSPACE" --no-exec --tsv > panel-linux.tsv
       - uses: actions/upload-artifact@v6
         with:
           name: slop-audit-rs-x86_64-linux-musl
@@ -62,7 +62,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked
       - name: Record the macOS panel for the cross-platform diff
-        run: ./target/release/slop-audit-rs "$GITHUB_WORKSPACE" --tsv > panel-macos.tsv
+        run: ./target/release/slop-audit-rs "$GITHUB_WORKSPACE" --no-exec --tsv > panel-macos.tsv
       - uses: actions/upload-artifact@v6
         with:
           name: slop-audit-rs-aarch64-macos
