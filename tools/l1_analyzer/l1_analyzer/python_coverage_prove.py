@@ -96,6 +96,11 @@ _TB_LINE = re.compile(r"test_l1_coverage_proof\.py:\d+:\s*(\w+)")
 # pytest versions. Third pattern rather than a replacement for the two above, because each
 # is the only one present in some run this reader has met.
 _RAISED = re.compile(r"^E?\s*(\w*(?:Error|Exception))(?::|$)", re.MULTILINE)
+# How pytest opens the reason for an assertion that fired. It drops the exception's name when
+# the text after it already starts with `assert`, so `assert total < 2` reads
+# `assert 3 < 2` and there is no name to look for. An exception of any other kind is named
+# first, and `assert` is a keyword, so no class statement can use it as a name.
+_FIRED = frozenset({"AssertionError", "assert"})
 # The proof did not run at all: pytest collected or imported it and gave up. Read before any
 # exception name, because a proof that never ran asserted nothing, and a conftest raising
 # AssertionError while the proof fails to import would otherwise read as the proof's own
@@ -247,9 +252,10 @@ def verdict_from_junit(report: str) -> str | None:
     width so a partial match read as a different exception. Three repairs to one parser is
     the architecture rather than the bug.
 
-    A failure whose exception is AssertionError is the proof's own assert firing. Any other
-    exception is a setup failure and proves nothing about the branch. An error is pytest
-    failing to run the case at all, which is the same.
+    A failure whose exception is AssertionError is the proof's own assert firing, named or
+    not: pytest can leave the name off, as for `assert x < y`. Any other exception is a setup
+    failure and proves nothing about the branch. An error is pytest failing to run the case
+    at all, which is the same.
 
     Nothing at all where pytest wrote no usable record. That is not a verdict, and the
     caller asks the prose readings next rather than inventing one here."""
@@ -267,8 +273,8 @@ def verdict_from_junit(report: str) -> str | None:
     failure = case.find("failure")
     if failure is None:
         return "pass"
-    named = (failure.get("message") or "").split(":", 1)[0].strip()
-    return "divergence" if named == "AssertionError" else "incidental"
+    first = re.match(r"[^\s:]+", failure.get("message") or "")
+    return "divergence" if first and first.group() in _FIRED else "incidental"
 
 
 def _classify(output: str, returncode: int, record: str) -> str:
@@ -302,7 +308,7 @@ def _classify(output: str, returncode: int, record: str) -> str:
         return "incidental"
     match = _summary_reason(output) or _TB_LINE.search(output) or _RAISED.search(output)
     if match:
-        return "divergence" if match.group(1) == "AssertionError" else "incidental"
+        return "divergence" if match.group(1) in _FIRED else "incidental"
     return "unreadable"
 
 

@@ -129,6 +129,25 @@ def test_the_loop_retains_a_proof_when_the_run_is_real(planted):
     assert "discounted_total" in retained[0]["test_source"]
 
 
+def test_a_proof_whose_assertion_carries_no_message_is_retained_too(planted):
+    """The same defect, asserted by a model that left the message off. It was filed as a
+    setup failure, and the repair round then rewrote a proof that had worked."""
+    gap = {"function": "discounted_total", "line": 4, "kind": "if", "is_method": False,
+           "function_source": SOURCE, "parameters": [], "return_type": ""}
+    bare = CORRECT_ASSERTION.replace(', "a discount must lower the total"', "")
+    assert bare != CORRECT_ASSERTION
+    repairs = []
+    retained, outcomes = pcp._prove_module(
+        planted, "planted/pricing.py", sys.executable, [gap], 1, 60.0,
+        propose_fn=lambda g, path: {"body": bare, "explanation": "a discount lowers the total"},
+        repair_fn=lambda *a: repairs.append(a),
+        run_fn=pcp._run,      # the production runner itself, not a wrapper
+    )
+    assert outcomes["divergence"] == 1, outcomes
+    assert len(retained) == 1
+    assert repairs == [], "a fired assertion was sent to be rewritten"
+
+
 def test_the_retained_proof_is_a_test_that_actually_runs(planted):
     """A retained proof is offered to a person as an adoptable test. If it does not execute
     on its own, the offer is empty."""

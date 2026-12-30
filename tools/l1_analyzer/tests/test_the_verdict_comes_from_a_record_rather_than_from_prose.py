@@ -33,7 +33,30 @@ _PROOFS = {
     "assertion": 'def proof_0():\n    result = 3\n    assert result == 4, "must be four"\n',
     "setup failure": 'def proof_0():\n    result = int("not a number")\n    assert result\n',
     "clean": "def proof_0():\n    assert 1 == 1\n",
+    # pytest drops the exception's name from an assertion whose text opens with `assert`,
+    # as a comparison of two numbers does when it is written without a message.
+    "bare assertion": "def proof_0():\n    result = 3\n    assert result < 2\n",
+    "message opening with assert": 'def proof_0():\n    assert 3 == 4, "assert the total"\n',
+    # The noise, each one carrying the word that decides.
+    "custom exception": ("def proof_0():\n    class Refused(Exception):\n        pass\n"
+                         '    raise Refused("assert x < y")\n'),
+    "failed import": "def proof_0():\n    from assert_nothing import total\n    assert total\n",
+    "import above the proof": "import assert_nothing\n\ndef proof_0():\n    assert 3 < 2\n",
+    "assertion in a fixture": ("import pytest\n\n@pytest.fixture\ndef total():\n    assert 3 < 2\n\n"
+                               "def proof_0(total):\n    assert total\n"),
 }
+
+_VERDICTS = [
+    ("assertion", "divergence"),
+    ("bare assertion", "divergence"),
+    ("message opening with assert", "divergence"),
+    ("setup failure", "incidental"),
+    ("custom exception", "incidental"),
+    ("failed import", "incidental"),
+    ("import above the proof", "incidental"),
+    ("assertion in a fixture", "incidental"),
+    ("clean", "pass"),
+]
 
 
 def boundary(fn):
@@ -54,14 +77,19 @@ def _real_junit(tmp_path: Path, source: str) -> str:
     return report.read_text() if report.is_file() else ""
 
 
-@pytest.mark.parametrize("kind,expect", [
-    ("assertion", "divergence"),
-    ("setup failure", "incidental"),
-    ("clean", "pass"),
-])
+@pytest.mark.parametrize("kind,expect", _VERDICTS)
 def test_the_record_answers_for_a_real_run(tmp_path, kind, expect):
     """Against a real interpreter and a real record, not a string this file wrote."""
     assert pcp.verdict_from_junit(_real_junit(tmp_path, _PROOFS[kind])) == expect
+
+
+@pytest.mark.parametrize("kind,expect", _VERDICTS)
+def test_the_prose_gives_the_same_verdict_as_the_record(tmp_path, kind, expect):
+    """The fallback reads the same run. Two readers that disagree about one failure would
+    make the verdict depend on whether a file was written."""
+    returncode, output, _record = pcp._run(
+        tmp_path, sys.executable, _PROOFS[kind], timeout_seconds=60.0)
+    assert pcp._classify(output, returncode, "") == expect, output
 
 
 def test_the_record_is_read_at_any_terminal_width(tmp_path):
