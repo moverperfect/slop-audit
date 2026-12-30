@@ -37,9 +37,22 @@ _PROOFS = {
     # as a comparison of two numbers does when it is written without a message.
     "bare assertion": "def proof_0():\n    result = 3\n    assert result < 2\n",
     "message opening with assert": 'def proof_0():\n    assert 3 == 4, "assert the total"\n',
+    # `body_asserts` accepts these as assertions, and pytest reports them by its own exception.
+    "nothing was raised": ("def proof_0():\n    import pytest\n"
+                           "    with pytest.raises(ValueError):\n        int('3')\n"),
+    "none of several was raised": ("def proof_0():\n    import pytest\n"
+                                   "    with pytest.raises((ValueError, KeyError)):\n        int('3')\n"),
+    "nothing was warned": ("def proof_0():\n    import pytest\n"
+                           "    with pytest.warns(UserWarning):\n        int('3')\n"),
     # The noise, each one carrying the word that decides.
     "custom exception": ("def proof_0():\n    class Refused(Exception):\n        pass\n"
                          '    raise Refused("assert x < y")\n'),
+    "another exception was raised": ("def proof_0():\n    import pytest\n"
+                                     "    with pytest.raises(KeyError):\n        int('q')\n"),
+    "proof gave up": "def proof_0():\n    import pytest\n    pytest.fail('no value to try')\n",
+    "nothing was raised in a fixture": (
+        "import pytest\n\n@pytest.fixture\ndef total():\n    with pytest.raises(ValueError):\n"
+        "        int('3')\n\ndef proof_0(total):\n    assert total\n"),
     "failed import": "def proof_0():\n    from assert_nothing import total\n    assert total\n",
     "import above the proof": "import assert_nothing\n\ndef proof_0():\n    assert 3 < 2\n",
     "assertion in a fixture": ("import pytest\n\n@pytest.fixture\ndef total():\n    assert 3 < 2\n\n"
@@ -50,6 +63,12 @@ _VERDICTS = [
     ("assertion", "divergence"),
     ("bare assertion", "divergence"),
     ("message opening with assert", "divergence"),
+    ("nothing was raised", "divergence"),
+    ("none of several was raised", "divergence"),
+    ("nothing was warned", "divergence"),
+    ("another exception was raised", "incidental"),
+    ("proof gave up", "incidental"),
+    ("nothing was raised in a fixture", "incidental"),
     ("setup failure", "incidental"),
     ("custom exception", "incidental"),
     ("failed import", "incidental"),
