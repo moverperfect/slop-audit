@@ -20,21 +20,23 @@
 - [ ] Verify the cross-language example rotation across dimensions (Python, TypeScript, Java, C#, Go, Ruby) — each dimension uses two different languages; the set as a whole should exercise all six
 
 ### Tooling layer
-- [ ] `research/slop-audit-layer1.sh` reference script implementing the twenty indicators (including L1.12, L1.13 and L1.14, which are defined as parse-tree algorithms in Section 3 rather than as tool invocations, L1.15 language-specific type-escape counts, L1.16 trailing-whitespace scan, and L1.17 god-file enumeration, L1.18 mutable-state static analysis, L1.19 decision-space enumeration, L1.20 randomized test-order runs)
-- [ ] Test the script on the positive control (honest-conversion branch of buckler/idd), validation availability 2026-04-30
-- [ ] Test the script on a candidate negative control branch
+- [x] Shipped canonical Layer 1 implementation (`tools/l1_analyzer/`, `slop-audit-l1 v1.0.0`) and portable Rust redistribution (`tools/slop-audit-rs/`) implementing L1.1–L1.20, `L1.18b`, native parse-tree `L1.12`–`L1.14`, additive checks, and live multi-language test execution (`spec/05b-live-execution-playbook.md`)
+- [x] Cut updated `slop-audit-rs` `v0.3.0` release tag superseding the `2026-08-14` `v0.2.0` 16-row static release
+- [ ] Port `.tsx` grammar dispatch and Nov–Dec Python runtime runners to `slop-audit-rs`
+- [ ] Test the tooling on the positive control (honest-conversion branch of buckler/idd)
+- [ ] Test the tooling on a candidate negative control branch
 
 ### Validation layer (unblocked by catalog completion)
 - [ ] Identify the negative control branch from the buckler/idd history
-- [ ] Run the complete methodology on positive and negative controls (positive control available 2026-04-30 per `methodology/validation/protocol.md`)
+- [ ] Run the complete methodology on positive and negative controls (per `validation/protocol.md`)
 - [ ] Run the cross-rater test (Adam plus one other reviewer)
 - [ ] Produce a signed validation report
 
 ### Future methodological extensions (deferred to peer-reviewed framework papers, not added to v0)
 
-The methodology v0 catalog of 18 dimensions corresponds to the operationalization of Wasserman 2026's natural experiment. Subsequent extensions to the catalog are deferred to standalone peer-reviewed framework papers rather than being added to v0 directly. Each extension will go through its own pre-registration, its own validation cycle, and its own peer-review process before being incorporated into a future v1.x catalog release. This protects v0's coherence as the ground-truth mapping to Paper 1 and converts each extension into a publishable methodological contribution rather than an unattributed catalog change. The Honest Foundation governance (when established) accepts framework extensions only after they have completed the peer-reviewed extension protocol, which is the structural protection against drift and against commercial-administrator capture.
+The methodology v0 catalog of 18 dimensions corresponds to the operationalization of Wasserman 2026's natural experiment. Subsequent extensions to the catalog are deferred to standalone peer-reviewed framework papers rather than being added to v0 directly. Each extension will go through its own pre-registration, its own validation cycle, and its own peer-review process before being incorporated into a future v1.x catalog release. This protects v0's coherence as the ground-truth mapping to Paper 1 and converts each extension into a publishable methodological contribution rather than an unattributed catalog change. The Open Honest Foundation governance accepts framework extensions only after they have completed the peer-reviewed extension protocol, which is the structural protection against drift and against commercial-administrator capture.
 
-**Candidate Dimension 4.19: Operational handoff readiness.** Measures what the development team prepared *before handing the system off to operations*, not what operations does after handoff. Stays on the dev side of the dev/ops boundary; does not measure operational practice itself. Compliance mappings: SOC 2 CC7.1 (system operations — detection of changes, monitoring), CC7.2 (anomaly detection); NIST SP 800-53 SA-15, IR-4, IR-8; OSFI B-13 §4.4 (technology operations); ISO/IEC 25010 reliability characteristics; ITIL v4 Service Transition (Release Management, Deployment Management) — first dimension where ITIL maps cleanly, which is significant for the Pink Elephant analogy in the the audit partner licensing structure.
+**Candidate Dimension 4.19: Operational handoff readiness.** Measures what the development team prepared *before handing the system off to operations*, not what operations does after handoff. Stays on the dev side of the dev/ops boundary; does not measure operational practice itself. Compliance mappings: SOC 2 CC7.1 (system operations — detection of changes, monitoring), CC7.2 (anomaly detection); NIST SP 800-53 SA-15, IR-4, IR-8; OSFI B-13 §4.4 (technology operations); ISO/IEC 25010 reliability characteristics; ITIL v4 Service Transition (Release Management, Deployment Management) — first dimension where ITIL maps cleanly, which is significant for the Pink Elephant analogy in the audit partner licensing structure.
 
 Sketch of in-scope artifacts (for the future framework paper to validate):
 - Runbooks (`docs/runbooks/`, `ops/runbooks/`) — presence, freshness, linkage to actual alerts and incidents
