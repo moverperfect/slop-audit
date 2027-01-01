@@ -9,9 +9,10 @@ and EXECUTION decides. The gap is an uncovered decision branch:
   run      via the TARGET's own interpreter (dir-agnostic, so imports and deps resolve)
   repair   (optional, on by default) when the test errors on setup, feed the error back and
            let the model rewrite the arrange step
-  retain   iff the test FAILS ON ITS OWN ASSERTION (an AssertionError) - the uncovered branch
-           is also a bug. A test that errors on setup (ImportError, TypeError building args) is
-           the tool's own noise, reported separately, never dressed up as a proven bug.
+  retain   iff the test FAILS ON ITS OWN ASSERTION (an assert, or a `pytest.raises` or
+           `pytest.warns` that saw nothing) - the uncovered branch is also a bug. A test
+           that errors on setup (ImportError, TypeError building args) is the tool's own
+           noise, reported separately, never dressed up as a proven bug.
 
 slop-audit proves the gap; it never writes into the user's test file. Opt-in and CLI-only (it
 runs code): needs ANTHROPIC_API_KEY and the target's pytest environment.
@@ -100,7 +101,11 @@ _RAISED = re.compile(r"^E?\s*(\w*(?:Error|Exception))(?::|$)", re.MULTILINE)
 # the text after it already starts with `assert`, so `assert total < 2` reads
 # `assert 3 < 2` and there is no name to look for. An exception of any other kind is named
 # first, and `assert` is a keyword, so no class statement can use it as a name.
-_FIRED = frozenset({"AssertionError", "assert"})
+#
+# `pytest.raises` and `pytest.warns` are assertions too, and `body_asserts` accepts them. When
+# nothing was raised they fail with pytest's own `Failed`, which `pytest.fail` also uses, so
+# the words after it decide.
+_FIRED = re.compile(r"(?:AssertionError|assert)(?=[\s:]|$)|Failed: DID NOT (?:RAISE|WARN)\b")
 # The proof did not run at all: pytest collected or imported it and gave up. Read before any
 # exception name, because a proof that never ran asserted nothing, and a conftest raising
 # AssertionError while the proof fails to import would otherwise read as the proof's own
@@ -253,9 +258,10 @@ def verdict_from_junit(report: str) -> str | None:
     the architecture rather than the bug.
 
     A failure whose exception is AssertionError is the proof's own assert firing, named or
-    not: pytest can leave the name off, as for `assert x < y`. Any other exception is a setup
-    failure and proves nothing about the branch. An error is pytest failing to run the case
-    at all, which is the same.
+    not: pytest can leave the name off, as for `assert x < y`. So is a `pytest.raises` or
+    `pytest.warns` that saw nothing. Any other exception is a setup failure and proves
+    nothing about the branch. An error is pytest failing to run the case at all, which is
+    the same.
 
     Nothing at all where pytest wrote no usable record. That is not a verdict, and the
     caller asks the prose readings next rather than inventing one here."""
@@ -273,16 +279,16 @@ def verdict_from_junit(report: str) -> str | None:
     failure = case.find("failure")
     if failure is None:
         return "pass"
-    first = re.match(r"[^\s:]+", failure.get("message") or "")
-    return "divergence" if first and first.group() in _FIRED else "incidental"
+    return "divergence" if _FIRED.match(failure.get("message") or "") else "incidental"
 
 
 def _classify(output: str, returncode: int, record: str) -> str:
     """pass | divergence | incidental | unreadable | error, from one pytest run of a proof.
 
-    A failure whose exception is AssertionError is the test's own assert firing, which is a
-    proven divergence. Any other exception is a setup failure and proves nothing about the
-    branch, so it is incidental noise.
+    A failure whose exception is AssertionError is the test's own assert firing, and so is a
+    `pytest.raises` or `pytest.warns` that saw nothing: a proven divergence. Any other
+    exception is a setup failure and proves nothing about the branch, so it is incidental
+    noise.
 
     THE RECORD IS ASKED FIRST AND PROSE IS THE FALLBACK, NAMED RATHER THAN SILENT. The
     prose readings are three patterns, because
@@ -308,7 +314,7 @@ def _classify(output: str, returncode: int, record: str) -> str:
         return "incidental"
     match = _summary_reason(output) or _TB_LINE.search(output) or _RAISED.search(output)
     if match:
-        return "divergence" if match.group(1) in _FIRED else "incidental"
+        return "divergence" if _FIRED.match(output, match.start(1)) else "incidental"
     return "unreadable"
 
 
